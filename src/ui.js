@@ -3,7 +3,7 @@ import {
   S, findUnit, getLootSource, getWeapon, getArmor, activeSelectedUnits
 } from './state.js';
 import {
-  PARTS, LIMB_PARTS, PART_INFO, ITEM_INFO, WEAPONS, ARMORS, THEMES, LANGUAGES, PART_INFO as PART_LABELS, WORLD, SHACK_COST
+  PARTS, LIMB_PARTS, PART_INFO, ITEM_INFO, WEAPONS, ARMORS, THEMES, LANGUAGES, WORLD
 } from './config.js';
 import { clamp, formatTime, escapeHtml } from './utils.js';
 import { t } from './i18n.js';
@@ -15,7 +15,7 @@ import {
   getTotalBleed, getAverageBodyCondition, getStatusKey, getStatusLabel
 } from './body.js';
 import { useMedkit, eatFood } from './combat.js';
-import { toggleBuildMode, getSquadScrap } from './construction.js';
+import { RECIPES, canCraft, craftRecipe, getRecipeBlockReason, getRecipeOutputName } from './crafting.js';
 import { pushLog, showToast } from './fx.js';
 
 const $ = function id(value) { return document.getElementById(value); };
@@ -27,10 +27,11 @@ let eventLog = null;
 let squadDock = null;
 let cursorTip = null;
 let toastEl = null;
-let buildBanner = null;
 let pauseBanner = null;
 let helpModal = null;
 let settingsModal = null;
+let inventoryModal = null;
+let inventoryContent = null;
 let endModal = null;
 let gameLayer = null;
 let menuPreview = null;
@@ -46,6 +47,7 @@ function invalidate() {
   S.ui.squadVersion = '';
   S.ui.resourceVersion = '';
   S.ui.menuVersion = '';
+  S.ui.inventoryVersion = '';
   S.ui.renderedLogVersion = -1;
 }
 
@@ -61,10 +63,11 @@ export function bindUI() {
   squadDock = $('squadDock');
   cursorTip = $('cursorTip');
   toastEl = $('toast');
-  buildBanner = $('buildBanner');
   pauseBanner = $('pauseBanner');
   helpModal = $('helpModal');
   settingsModal = $('settingsModal');
+  inventoryModal = $('inventoryModal');
+  inventoryContent = $('inventoryContent');
   endModal = $('endModal');
   gameLayer = $('gameLayer');
   menuPreview = $('menuPreview');
@@ -74,9 +77,9 @@ export function bindUI() {
   $('speedBtn').addEventListener('click', function () { S.actions.toggleSpeed(); });
   $('settingsBtn').addEventListener('click', openSettings);
   $('helpBtn').addEventListener('click', openHelp);
+  $('inventoryBtn').addEventListener('click', openInventory);
   $('restartBtn').addEventListener('click', function () { S.actions.newGame(); });
   $('endToMenuBtn').addEventListener('click', function () { S.actions.toMenu(); });
-  $('commandBar').addEventListener('click', function (event) { const button = event.target.closest('[data-action]'); if (button) handleCommand(button.getAttribute('data-action')); });
   window.addEventListener('keydown', function menuEnter(event) {
     if (S.mode !== 'menu' || (event.code !== 'Enter' && event.code !== 'NumpadEnter') || event.repeat) return;
     if (event.target && event.target.closest && event.target.closest('button')) return;
@@ -144,6 +147,54 @@ export function bindUI() {
     else if (kind === 'help') { closeSettings(true); openHelp(); }
     else if (kind === 'menu') { closeSettings(true); S.actions.toMenu(); }
   });
+
+  inventoryModal.addEventListener('click', function (event) {
+    if (event.target === inventoryModal) { closeInventory(); return; }
+    const close = event.target.closest('[data-close-modal="inventory"]'); if (close) { closeInventory(); return; }
+    const unitTab = event.target.closest('[data-inv-unit]');
+    if (unitTab) {
+      const id = unitTab.getAttribute('data-inv-unit');
+      S.selection.length = 0; S.selection.push(id); S.focusPlayerId = id; S.ui.inventoryVersion = ''; updateUI(); return;
+    }
+    const unit = getInventoryUnit();
+    if (!unit) return;
+    const use = event.target.closest('[data-inv-use]');
+    if (use) {
+      if (use.getAttribute('data-inv-use') === 'medkit') useMedkit(unit, unit);
+      else eatFood(unit, false);
+      S.ui.inventoryVersion = ''; updateUI(); return;
+    }
+    const weaponButton = event.target.closest('[data-inv-equip-weapon]');
+    if (weaponButton) {
+      const index = Number(weaponButton.getAttribute('data-inv-equip-weapon'));
+      if (Number.isInteger(index) && index >= 0 && index < unit.inventory.weapons.length) {
+        const weaponId = unit.inventory.weapons.splice(index, 1)[0];
+        const old = unit.weapon;
+        unit.weapon = weaponId;
+        if (old) unit.inventory.weapons.push(old);
+        showToast('toast.equipped', { item: t(WEAPONS[weaponId].nameKey) }, 'good');
+      }
+      S.ui.inventoryVersion = ''; updateUI(); return;
+    }
+    const armorButton = event.target.closest('[data-inv-equip-armor]');
+    if (armorButton) {
+      const index = Number(armorButton.getAttribute('data-inv-equip-armor'));
+      if (Number.isInteger(index) && index >= 0 && index < unit.inventory.armors.length) {
+        const armorId = unit.inventory.armors.splice(index, 1)[0];
+        const old = unit.armor;
+        unit.armor = armorId;
+        if (old) unit.inventory.armors.push(old);
+        showToast('toast.equipped', { item: t(ARMORS[armorId].nameKey) }, 'good');
+      }
+      S.ui.inventoryVersion = ''; updateUI(); return;
+    }
+    const craft = event.target.closest('[data-craft-id]');
+    if (craft) { craftRecipe(craft.getAttribute('data-craft-id'), unit); S.ui.inventoryVersion = ''; updateUI(); return; }
+    const action = event.target.closest('[data-inv-action]');
+    if (!action) return;
+    if (action.getAttribute('data-inv-action') === 'drop-body') { dropCarriedCorpse(unit); pushLog('log.bodyDropped', { name: unitName(unit) }); }
+    S.ui.inventoryVersion = ''; updateUI();
+  });
 }
 
 export function applyStaticTranslations() {
@@ -188,7 +239,7 @@ export function renderMenu() {
           '<div class="menu-features">' +
             '<article><span>3×</span><div><b>' + escapeHtml(t('menu.feature.worldTitle')) + '</b><p>' + escapeHtml(t('menu.feature.worldText')) + '</p></div></article>' +
             '<article><span>06</span><div><b>' + escapeHtml(t('menu.feature.bodyTitle')) + '</b><p>' + escapeHtml(t('menu.feature.bodyText')) + '</p></div></article>' +
-            '<article><span>18</span><div><b>' + escapeHtml(t('menu.feature.baseTitle')) + '</b><p>' + escapeHtml(t('menu.feature.baseText')) + '</p></div></article>' +
+            '<article><span>03</span><div><b>' + escapeHtml(t('menu.feature.baseTitle')) + '</b><p>' + escapeHtml(t('menu.feature.baseText')) + '</p></div></article>' +
           '</div>' +
         '</section>' +
         '<aside class="menu-config panel">' +
@@ -207,6 +258,7 @@ export function showMenu() {
   $('mainMenu').hidden = false;
   $('gameLayer').hidden = true;
   $('game').classList.remove('in-game');
+  $('game').classList.remove('inventory-open');
   $('game').classList.add('in-menu');
   S.ui.menuVersion = '';
   renderMenu();
@@ -219,6 +271,8 @@ export function showGameLayer() {
   $('game').classList.add('in-game');
   endModal.hidden = true;
   settingsModal.hidden = true;
+  inventoryModal.hidden = true; S.inventoryOpen = false;
+  $('game').classList.remove('inventory-open');
   helpModal.hidden = true;
   closeLoot();
   invalidate();
@@ -226,11 +280,11 @@ export function showGameLayer() {
 }
 
 export function openHelp() {
-  if (S.helpOpen || S.mode !== 'game' || S.settingsOpen) return;
+  if (S.helpOpen || S.mode !== 'game' || S.settingsOpen || S.inventoryOpen) return;
   S.helpOpen = true; S.helpWasPaused = S.paused; S.paused = true;
   $('helpContent').innerHTML =
     '<p class="eyebrow">' + escapeHtml(t('help.eyebrow')) + '</p><h2 id="helpTitle">' + escapeHtml(t('help.title')) + '</h2><div class="help-grid">' +
-      '<div><h3>' + escapeHtml(t('help.controlTitle')) + '</h3><p>' + t('help.control1') + '</p><p>' + t('help.control2') + '</p><p>' + t('help.control3') + '</p><p>' + t('help.control4') + '</p></div>' +
+      '<div><h3>' + escapeHtml(t('help.controlTitle')) + '</h3><p>' + t('help.control1') + '</p><p>' + t('help.control2') + '</p><p>' + t('help.control3') + '</p><p>' + t('help.control4') + '</p><p>' + t('help.control5') + '</p></div>' +
       '<div><h3>' + escapeHtml(t('help.combatTitle')) + '</h3><p>' + t('help.combat1') + '</p><p>' + t('help.combat2') + '</p><p>' + t('help.combat3') + '</p></div>' +
       '<div><h3>' + escapeHtml(t('help.lootTitle')) + '</h3><p>' + t('help.loot1') + '</p><p>' + t('help.loot2') + '</p></div>' +
       '<div><h3>' + escapeHtml(t('help.baseTitle')) + '</h3><p>' + t('help.base1') + '</p><p>' + t('help.base2') + '</p></div>' +
@@ -257,7 +311,7 @@ function renderSettingsContent() {
 }
 
 export function openSettings() {
-  if (S.settingsOpen || S.mode !== 'game' || S.gameEnded) return;
+  if (S.settingsOpen || S.inventoryOpen || S.mode !== 'game' || S.gameEnded) return;
   S.settingsOpen = true; S.settingsWasPaused = S.paused; S.paused = true; renderSettingsContent(); $('settingsModal').hidden = false; updatePauseUi();
 }
 
@@ -272,11 +326,14 @@ export function refreshSettingsIfOpen() {
   if (S.settingsOpen) renderSettingsContent();
 }
 
+export function refreshInventoryIfOpen() {
+  if (S.inventoryOpen) { S.ui.inventoryVersion = ''; updateUI(); }
+}
+
 export function handleCommand(action) {
   if (S.mode !== 'game' || S.gameEnded) return;
   const primary = activeSelectedUnits()[0] || null;
-  if (action === 'build') toggleBuildMode();
-  else if (action === 'medkit') { if (!primary) showToast('toast.selectFighter', null, 'danger'); else useMedkit(primary, primary); }
+  if (action === 'medkit') { if (!primary) showToast('toast.selectFighter', null, 'danger'); else useMedkit(primary, primary); }
   else if (action === 'eat') { if (!primary) showToast('toast.selectFighter', null, 'danger'); else eatFood(primary, false); }
   else if (action === 'lootAll') takeAllLoot();
   else if (action === 'carry') {
@@ -291,16 +348,96 @@ export function handleCommand(action) {
 export function updatePauseUi() {
   if (!$('pauseBtn')) return;
   $('pauseBtn').textContent = S.paused ? '▶' : 'II'; $('pauseBtn').classList.toggle('active', S.paused);
-  pauseBanner.hidden = !S.paused || S.helpOpen || S.settingsOpen || S.gameEnded || S.mode !== 'game';
+  pauseBanner.hidden = !S.paused || S.helpOpen || S.settingsOpen || S.inventoryOpen || S.gameEnded || S.mode !== 'game';
   if (!$('pauseBannerTitle')) return;
   $('pauseBannerTitle').textContent = t('hud.pauseTitle'); $('pauseBannerHint').textContent = t('hud.pauseHint');
 }
 
-export function updateBuildUi() {
-  if (!buildBanner) return;
-  buildBanner.hidden = !S.buildMode;
-  $('btnBuild').classList.toggle('active', S.buildMode);
-  cursorTip.hidden = true; invalidate();
+function getInventoryUnit() {
+  if (S.focusPlayerId) { const focused = findUnit(S.focusPlayerId); if (focused && focused.faction === 'player') return focused; }
+  const active = activeSelectedUnits()[0];
+  if (active) return active;
+  return S.units.find(function player(unit) { return unit.faction === 'player'; }) || null;
+}
+
+export function openInventory() {
+  if (S.inventoryOpen || S.mode !== 'game' || S.helpOpen || S.settingsOpen || S.gameEnded) return;
+  S.inventoryOpen = true;
+  S.inventoryWasPaused = S.paused;
+  S.paused = true;
+  S.ui.inventoryVersion = '';
+  inventoryModal.hidden = false;
+  $('game').classList.add('inventory-open');
+  updatePauseUi();
+  updateInventoryUi();
+}
+
+export function closeInventory() {
+  if (!S.inventoryOpen) return;
+  S.inventoryOpen = false;
+  inventoryModal.hidden = true;
+  $('game').classList.remove('inventory-open');
+  S.paused = S.gameEnded ? true : S.inventoryWasPaused;
+  updatePauseUi();
+}
+
+function inventoryItemsHtml(unit) {
+  const glyphs = { food: '▤', medkit: '+', scrap: '▰', cloth: '≈', parts: '⚙' };
+  return ['food', 'medkit', 'scrap', 'cloth', 'parts'].map(function itemCard(item) {
+    const info = ITEM_INFO[item];
+    const count = unit.inventory[item] || 0;
+    let action = '';
+    if (item === 'food' && count > 0) action = '<button type="button" class="inv-small-btn" data-inv-use="food">' + escapeHtml(t('inv.useFood')) + '</button>';
+    if (item === 'medkit' && count > 0) action = '<button type="button" class="inv-small-btn" data-inv-use="medkit">' + escapeHtml(t('inv.useMedkit')) + '</button>';
+    return '<article class="inv-item-card' + (count <= 0 ? ' is-empty' : '') + '"><span class="inv-glyph glyph-' + item + '">' + glyphs[item] + '</span><div class="inv-item-copy"><span>' + escapeHtml(t(info.nameKey)) + '</span><b>' + count + '</b><small>' + escapeHtml(t(info.noteKey)) + '</small></div>' + action + '</article>';
+  }).join('');
+}
+
+function inventoryEquipmentHtml(unit) {
+  const weapon = getWeapon(unit), armor = getArmor(unit);
+  const weapons = unit.inventory.weapons.length ? unit.inventory.weapons.map(function weaponRow(id, index) {
+    return '<div class="inv-spare-row"><span><b>' + escapeHtml(t(WEAPONS[id].nameKey)) + '</b><small>' + escapeHtml(t(WEAPONS[id].noteKey)) + '</small></span><button type="button" class="inv-small-btn" data-inv-equip-weapon="' + index + '">' + escapeHtml(t('inv.equip')) + '</button></div>';
+  }).join('') : '<p class="inv-none">' + escapeHtml(t('inv.noSpareWeapons')) + '</p>';
+  const armors = unit.inventory.armors.length ? unit.inventory.armors.map(function armorRow(id, index) {
+    return '<div class="inv-spare-row"><span><b>' + escapeHtml(t(ARMORS[id].nameKey)) + '</b><small>' + escapeHtml(t(ARMORS[id].noteKey)) + '</small></span><button type="button" class="inv-small-btn" data-inv-equip-armor="' + index + '">' + escapeHtml(t('inv.equip')) + '</button></div>';
+  }).join('') : '<p class="inv-none">' + escapeHtml(t('inv.noSpareArmor')) + '</p>';
+  return '<div class="inv-gear-grid"><article class="inv-gear-card"><span class="inv-glyph">⚔</span><div><small>' + escapeHtml(t('inv.weapon')) + '</small><b>' + escapeHtml(t(weapon.nameKey)) + '</b><p>' + escapeHtml(t(weapon.noteKey)) + '</p></div></article><article class="inv-gear-card"><span class="inv-glyph">⬟</span><div><small>' + escapeHtml(t('inv.armor')) + '</small><b>' + escapeHtml(t(armor.nameKey)) + '</b><p>' + escapeHtml(t(armor.noteKey)) + '</p></div></article></div><div class="inv-spare-grid"><div><h4>' + escapeHtml(t('inv.spareWeapons')) + '</h4>' + weapons + '</div><div><h4>' + escapeHtml(t('inv.spareArmor')) + '</h4>' + armors + '</div></div>';
+}
+
+function inventoryRecipesHtml(unit) {
+  return RECIPES.map(function recipeCard(recipe) {
+    const crafts = canCraft(recipe, unit);
+    const reasonKey = getRecipeBlockReason(recipe, unit);
+    const costs = Object.keys(recipe.cost).map(function costChip(item) {
+      const have = unit.inventory[item] || 0;
+      const need = recipe.cost[item];
+      return '<span class="craft-cost' + (have >= need ? ' is-ok' : ' is-missing') + '">' + escapeHtml(t(ITEM_INFO[item].nameKey)) + ' <b>' + have + '/' + need + '</b></span>';
+    }).join('');
+    return '<article class="recipe-card' + (crafts ? ' can-craft' : '') + '"><div class="recipe-head"><div><small>' + escapeHtml(t('craft.cat.' + recipe.category)) + '</small><h4>' + escapeHtml(t(recipe.nameKey)) + '</h4></div><span class="recipe-output">→ ' + escapeHtml(getRecipeOutputName(recipe)) + '</span></div><p>' + escapeHtml(t(recipe.descKey)) + '</p><div class="recipe-foot"><div class="craft-costs">' + costs + '</div><button type="button" class="craft-btn" data-craft-id="' + recipe.id + '"' + (crafts ? '' : ' disabled') + '>' + escapeHtml(t('inv.craft')) + '</button></div>' + (reasonKey ? '<small class="recipe-reason">' + escapeHtml(t(reasonKey)) + '</small>' : '') + '</article>';
+  }).join('');
+}
+
+function updateInventoryUi() {
+  if (!S.inventoryOpen || !inventoryContent) return;
+  const unit = getInventoryUnit();
+  if (!unit) { inventoryContent.innerHTML = '<div class="inv-empty">' + escapeHtml(t('insp.emptyTitle')) + '</div>'; return; }
+  const weight = getCarryWeight(unit), limit = getCarryLimit(unit), players = S.units.filter(function player(item) { return item.faction === 'player'; });
+  const version = [S.settings.lang, unit.id, players.map(function tab(item) { return item.id + ':' + item.state; }).join(','), Object.keys(ITEM_INFO).map(function count(item) { return item + '=' + (unit.inventory[item] || 0); }).join(','), unit.weapon, unit.armor, unit.inventory.weapons.join(','), unit.inventory.armors.join(','), weight.toFixed(1), unit.carriedCorpseId || ''].join('|');
+  if (version === S.ui.inventoryVersion) return;
+  S.ui.inventoryVersion = version;
+  const tabs = players.map(function tabButton(item) {
+    return '<button type="button" class="inv-unit-tab' + (item.id === unit.id ? ' active' : '') + '" data-inv-unit="' + item.id + '"><b>' + escapeHtml(unitName(item)) + '</b><small>' + escapeHtml(getStatusLabel(item)) + '</small></button>';
+  }).join('');
+  const dropBody = unit.carriedCorpseId ? '<button type="button" class="inv-secondary-btn" data-inv-action="drop-body">' + escapeHtml(t('inv.dropBody')) + '</button>' : '';
+  inventoryContent.innerHTML =
+    '<button class="modal-close icon-btn" type="button" data-close-modal="inventory" aria-label="' + escapeHtml(t('inv.closeAria')) + '">×</button>' +
+    '<header class="inventory-head"><div><p class="eyebrow">' + escapeHtml(t('inv.eyebrow')) + '</p><h2 id="inventoryTitle">' + escapeHtml(t('inv.title', { name: unitName(unit) })) + '</h2></div><div class="inv-unit-tabs">' + tabs + '</div></header>' +
+    '<div class="inventory-load"><span>' + escapeHtml(t('inv.load', { weight: weight.toFixed(1), limit: limit })) + '</span><div class="inv-load-bar"><i class="' + (weight > limit ? 'over' : '') + '" style="width:' + clamp(weight / limit, 0, 1) * 100 + '%"></i></div></div>' +
+    '<div class="inventory-grid">' +
+      '<section class="inventory-column"><div class="inv-section-title"><span>' + escapeHtml(t('inv.gearTitle')) + '</span></div>' + inventoryEquipmentHtml(unit) + '<div class="inv-section-title"><span>' + escapeHtml(t('inv.itemsTitle')) + '</span></div><div class="inv-items-grid">' + inventoryItemsHtml(unit) + '</div>' + dropBody + '</section>' +
+      '<section class="inventory-column craft-column"><div class="inv-section-title"><span>' + escapeHtml(t('inv.craftTitle')) + '</span><small>' + escapeHtml(t('inv.craftHint')) + '</small></div><div class="recipe-list">' + inventoryRecipesHtml(unit) + '</div></section>' +
+    '</div>' +
+    '<footer class="inventory-foot"><span>' + escapeHtml(t('inv.footHint')) + '</span></footer>';
 }
 
 export function tickToast(dt) {
@@ -380,14 +517,9 @@ function updateTopUi() {
   }
   $('clockText').textContent = formatTime(S.simTime); $('speedBtn').textContent = S.timeScale + '×';
   $('pauseBtn').textContent = S.paused ? '▶' : 'II'; $('pauseBtn').classList.toggle('active', S.paused);
-  $('pauseBtn').title = t('hud.pauseAria'); $('speedBtn').title = t('hud.speedAria'); $('settingsBtn').title = t('hud.settingsAria'); $('helpBtn').title = t('hud.helpAria');
+  $('pauseBtn').title = t('hud.pauseAria'); $('speedBtn').title = t('hud.speedAria'); $('inventoryBtn').title = t('hud.inventoryAria'); $('settingsBtn').title = t('hud.settingsAria'); $('helpBtn').title = t('hud.helpAria');
   const activeBandits = S.units.filter(function activeBandit(unit) { return unit.faction === 'bandits' && unit.state === 'active'; }).length;
-  let mission = t('hud.missionBuild');
-  if (S.shacks.length) {
-    const shack = S.shacks[0];
-    if (!shack.built) mission = t(shack.paused ? 'hud.missionPaused' : 'hud.missionBuilding', { percent: Math.round(shack.progress * 100) });
-    else mission = t(activeBandits > 0 ? 'hud.missionReady' : 'hud.missionQuiet');
-  }
+  const mission = activeBandits > 0 ? t('hud.missionSurvive') : t('hud.missionQuiet');
   $('missionLabel').textContent = t('hud.mission'); $('missionText').textContent = mission; $('threatText').textContent = t('hud.threat', { count: activeBandits }); $('threatText').classList.toggle('danger', activeBandits > 0);
   $('coordText').textContent = t('hud.coord', { x: String(Math.round(clamp(S.pointer.worldX, 0, WORLD.w))).padStart(4, '0'), y: String(Math.round(clamp(S.pointer.worldY, 0, WORLD.h))).padStart(4, '0') });
 }
@@ -416,10 +548,10 @@ function updateInspector() {
     return;
   }
   const weight = getCarryWeight(unit), limit = getCarryLimit(unit), bleed = getTotalBleed(unit), spareWeapons = unit.inventory.weapons.length, spareArmors = unit.inventory.armors.length;
-  const version = [S.settings.lang, unit.id, unit.state, unit.sheltering ? 1 : 0, unit.order ? unit.order.type : '', PARTS.map(function partCode(part) { const info = unit.parts[part]; return Math.round(info.hp) + '/' + info.severed + '/' + info.fractured; }).join(','), Math.round(unit.blood * 10), Math.round(unit.hunger * 10), weight.toFixed(1), limit, unit.weapon, unit.armor, unit.inventory.food, unit.inventory.medkit, unit.inventory.scrap, spareWeapons, spareArmors, S.aimPart, unit.carriedCorpseId || '', unit.comaTimer > 0 ? Math.ceil(unit.comaTimer) : 0, bleed.toFixed(1)].join('|');
+  const version = [S.settings.lang, unit.id, unit.state, unit.order ? unit.order.type : '', PARTS.map(function partCode(part) { const info = unit.parts[part]; return Math.round(info.hp) + '/' + info.severed + '/' + info.fractured; }).join(','), Math.round(unit.blood * 10), Math.round(unit.hunger * 10), weight.toFixed(1), limit, unit.weapon, unit.armor, unit.inventory.food, unit.inventory.medkit, unit.inventory.scrap, unit.inventory.cloth || 0, unit.inventory.parts || 0, spareWeapons, spareArmors, S.aimPart, unit.carriedCorpseId || '', unit.comaTimer > 0 ? Math.ceil(unit.comaTimer) : 0, bleed.toFixed(1)].join('|');
   if (version === S.ui.inspectorVersion) return; S.ui.inspectorVersion = version;
   let pillClass = '', pillText = getStatusLabel(unit);
-  if (unit.state === 'coma' || unit.state === 'dead') pillClass = ' danger'; else if (unit.sheltering) pillClass = ' shelter'; else if (bleed > 0.05 || weight > limit || unit.hunger < 25 || unit.parts.lleg.hp <= 0 || unit.parts.rleg.hp <= 0) pillClass = ' warn';
+  if (unit.state === 'coma' || unit.state === 'dead') pillClass = ' danger'; else if (bleed > 0.05 || weight > limit || unit.hunger < 25 || unit.parts.lleg.hp <= 0 || unit.parts.rleg.hp <= 0) pillClass = ' warn';
   const partRows = PARTS.map(function partRow(part) {
     const info = unit.parts[part], label = t(PART_INFO[part].labelKey), ratio = info.severed ? 0 : clamp(info.hp / info.max, 0, 1) * 100, value = info.severed ? t('insp.partLost') : info.fractured ? t('insp.partBroken') : String(Math.max(0, Math.ceil(info.hp))), tone = partTone(info), stateClass = info.severed ? ' lost' : (info.fractured || info.hp <= 0 ? ' is-broken' : '');
     const statusText = info.severed ? t('insp.partLostLong') : info.fractured ? t('insp.partBrokenLong') : t('insp.partValueLong', { hp: Math.max(0, Math.round(info.hp)), max: info.max, bleed: info.bleed.toFixed(1) });
@@ -471,23 +603,10 @@ function updateLogUi() {
   eventLog.innerHTML = S.logs.map(function entry(line) { return '<li class="' + escapeHtml(line.type) + '"><time>' + formatTime(line.time) + '</time>' + escapeHtml(t(line.key, line.vars)) + '</li>'; }).join('');
 }
 
-function updateCommandUi() {
-  const primary = activeSelectedUnits()[0] || null, buildButton = $('btnBuild'), medButton = $('btnMed'), eatButton = $('btnEat'), lootButton = $('btnLootAll'), carryButton = $('btnCarry');
-  const compact = window.innerWidth <= 680;
-  const labels = { btnBuild: compact ? 'cmd.shortBuild' : 'cmd.build', btnMed: compact ? 'cmd.shortMed' : 'cmd.med', btnEat: compact ? 'cmd.shortEat' : 'cmd.eat', btnLootAll: compact ? 'cmd.shortLoot' : 'cmd.lootAll', btnCarry: primary && primary.carriedCorpseId ? 'cmd.drop' : compact ? 'cmd.shortCarry' : 'cmd.carry' };
-  Object.keys(labels).forEach(function setLabel(id) { const label = $(id).querySelector('[data-command-label]'); if (label) label.textContent = t(labels[id]); });
-  buildButton.disabled = !!S.shacks.length || S.gameEnded; buildButton.classList.toggle('active', S.buildMode);
-  $('buildCost').textContent = S.shacks.length ? (S.shacks[0].built ? t('cmd.buildDone') : Math.round(S.shacks[0].progress * 100) + '%') : t('cmd.buildReady');
-  medButton.disabled = !primary || primary.inventory.medkit <= 0; eatButton.disabled = !primary || primary.inventory.food <= 0;
-  const source = getLootSource(S.activeLoot), taker = findUnit(S.activeLooterId);
-  lootButton.disabled = !source || !taker || taker.state !== 'active' || getLootEntries(source).length === 0 || !canLootAtRange(source, taker);
-  carryButton.disabled = !primary || (!primary.carriedCorpseId && !(S.activeLoot && S.activeLoot.kind === 'unit'));
-}
-
 export function updateUI() {
   if (S.mode !== 'game' || !inspector) return;
-  if (S.gameEnded && endModal.hidden) { S.buildMode = false; closeLoot(); showEndModal(); }
-  updateTopUi(); updateSquadDock(); updateInspector(); updateLootUi(); updateLogUi(); updateCommandUi(); updatePauseUi(); tickToast(0);
+  if (S.gameEnded && endModal.hidden) { if (S.inventoryOpen) closeInventory(); closeLoot(); showEndModal(); }
+  updateTopUi(); updateSquadDock(); updateInspector(); updateLootUi(); updateLogUi(); updateInventoryUi(); updatePauseUi(); tickToast(0);
 }
 
 

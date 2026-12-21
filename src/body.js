@@ -101,7 +101,7 @@ export function getAverageBodyCondition(unit) {
 }
 
 export function isTargetable(unit) {
-  return !!unit && unit.state === 'active' && !unit.sheltering;
+  return !!unit && unit.state === 'active';
 }
 
 export function isDowned(unit) {
@@ -111,8 +111,6 @@ export function isDowned(unit) {
 export function getStatusKey(unit) {
   if (unit.state === 'dead') return 'status.dead';
   if (unit.state === 'coma') return 'status.coma';
-  if (unit.sheltering) return 'status.shelter';
-  if (unit.order && unit.order.type === 'build') return 'status.build';
   if (unit.order && unit.order.type === 'attack') return 'status.fight';
   if (unit.order && unit.order.type === 'loot') return 'status.loot';
   if (unit.order && unit.order.type === 'rescue') return 'status.rescue';

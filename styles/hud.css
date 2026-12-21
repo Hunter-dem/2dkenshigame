@@ -92,7 +92,7 @@
   padding: 3px 6px;
   background: var(--rust-dark);
   color: #d2ad88;
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.12em;
 }
@@ -110,7 +110,7 @@
 .mission-meta {
   flex: 0 0 auto;
   color: var(--dim);
-  font-size: 10.5px;
+  font-size: 12px;
   letter-spacing: 0.08em;
 }
 
@@ -152,7 +152,7 @@
 
 .resource span {
   color: var(--dim);
-  font-size: 10px;
+  font-size: 12px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
@@ -218,7 +218,7 @@
 
 .pause-banner small {
   color: var(--dim);
-  font-size: 10.5px;
+  font-size: 12px;
   letter-spacing: 0.08em;
 }
 
@@ -282,7 +282,7 @@
   border: 1px solid rgba(126, 117, 82, 0.46);
   background: rgba(80, 77, 53, 0.24);
   color: #b4b18d;
-  font-size: 9.5px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -341,7 +341,7 @@
 .part-row .part-name {
   overflow: hidden;
   color: var(--ash);
-  font-size: 10px;
+  font-size: 11.5px;
   letter-spacing: 0.04em;
   text-overflow: ellipsis;
   text-transform: uppercase;
@@ -350,7 +350,7 @@
 
 .part-row .part-value {
   color: var(--dim);
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 700;
   text-align: right;
 }
@@ -401,7 +401,7 @@
   gap: 3px;
   margin-bottom: 4px;
   color: var(--dim);
-  font-size: 9.5px;
+  font-size: 11px;
   letter-spacing: 0.05em;
   text-transform: uppercase;
 }
@@ -433,7 +433,7 @@
   gap: 6px;
   margin-top: 7px;
   color: var(--dim);
-  font-size: 9.5px;
+  font-size: 11px;
   letter-spacing: 0.04em;
   line-height: 1.3;
 }
@@ -442,7 +442,7 @@
   display: block;
   overflow: hidden;
   color: var(--ash);
-  font-size: 11px;
+  font-size: 12.5px;
   font-weight: 700;
   text-overflow: ellipsis;
   text-transform: uppercase;
@@ -461,7 +461,7 @@
   border: 1px solid rgba(174, 143, 88, 0.16);
   background: rgba(8, 7, 5, 0.3);
   color: var(--ash);
-  font-size: 10px;
+  font-size: 11.5px;
   letter-spacing: 0.03em;
 }
 
@@ -481,7 +481,7 @@
   justify-content: space-between;
   margin-bottom: 5px;
   color: var(--dim);
-  font-size: 9.5px;
+  font-size: 11px;
   letter-spacing: 0.07em;
   text-transform: uppercase;
 }
@@ -504,7 +504,7 @@
   border: 1px solid rgba(174, 143, 88, 0.19);
   background: rgba(7, 6, 5, 0.32);
   color: var(--dim);
-  font-size: 9px;
+  font-size: 10.5px;
   font-weight: 700;
   cursor: pointer;
 }
@@ -524,7 +524,7 @@
 .event-log {
   position: fixed;
   z-index: 9;
-  bottom: 192px;
+  bottom: 148px;
   left: 12px;
   width: min(440px, calc(100vw - 24px));
   display: grid;
@@ -542,7 +542,7 @@
   border-left: 2px solid rgba(153, 121, 68, 0.52);
   background: linear-gradient(90deg, rgba(14, 12, 9, 0.72), rgba(14, 12, 9, 0.28) 78%, transparent);
   color: #c0b59e;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.38;
   text-shadow: 0 1px 1px #000;
   animation: log-in 220ms ease-out both;
@@ -551,7 +551,7 @@
 .event-log li time {
   margin-right: 6px;
   color: #6f6658;
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .event-log li.danger {
@@ -588,7 +588,7 @@
   align-items: center;
   gap: 10px;
   width: 100%;
-  min-height: 58px;
+  min-height: 64px;
   padding: 7px 10px 7px 8px;
   overflow: hidden;
   border: 1px solid var(--line);
@@ -655,9 +655,9 @@
 
 .squad-name {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 1px;
 }
 
 .squad-name b {
@@ -674,7 +674,7 @@
 .squad-name span {
   flex: 0 0 auto;
   color: var(--ash);
-  font-size: 9.5px;
+  font-size: 11px;
   letter-spacing: 0.035em;
   text-transform: uppercase;
 }
@@ -696,9 +696,9 @@
 .squad-meters .m-weight > i { --fill: #875132; }
 
 .squad-weight {
-  min-width: 68px;
+  min-width: 74px;
   color: var(--ash);
-  font-size: 10px;
+  font-size: 11.5px;
   line-height: 1.3;
   text-align: right;
   white-space: nowrap;
@@ -707,7 +707,7 @@
 .squad-weight b {
   display: block;
   color: var(--bone);
-  font-size: 13px;
+  font-size: 14.5px;
 }
 
 /* Команды */
@@ -824,7 +824,7 @@
   align-items: center;
   justify-content: space-between;
   color: var(--dim);
-  font-size: 9px;
+  font-size: 11px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
@@ -836,7 +836,7 @@
 
 .minimap-head span:last-child {
   color: var(--dim);
-  font-size: 9px;
+  font-size: 11px;
 }
 
 #minimap {
@@ -894,7 +894,7 @@
 .loot-summary {
   margin: 6px 0 7px;
   color: var(--ash);
-  font-size: 11.5px;
+  font-size: 13px;
   line-height: 1.45;
 }
 
@@ -934,7 +934,7 @@
 
 .loot-row small {
   color: var(--ash);
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .loot-take {
@@ -943,7 +943,7 @@
   border: 1px solid rgba(167, 130, 71, 0.38);
   background: rgba(119, 74, 37, 0.2);
   color: var(--ash);
-  font-size: 10px;
+  font-size: 11.5px;
   font-weight: 700;
   letter-spacing: 0.04em;
   cursor: pointer;
@@ -974,7 +974,7 @@
   background: linear-gradient(180deg, rgba(111, 69, 36, 0.28), rgba(43, 28, 18, 0.42));
   color: var(--bone);
   font-family: var(--condensed);
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -995,7 +995,7 @@
 .loot-empty {
   padding: 15px 8px;
   color: var(--ash);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.5;
   text-align: center;
 }
@@ -1019,7 +1019,7 @@
   display: block;
   margin-top: 2px;
   color: var(--ash);
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .toast {
@@ -1033,7 +1033,7 @@
   background: rgba(18, 14, 10, 0.94);
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.46);
   color: var(--bone);
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.45;
   text-align: center;
   pointer-events: none;
@@ -1073,7 +1073,7 @@
 
 .build-banner span {
   color: var(--dim);
-  font-size: 11px;
+  font-size: 13px;
 }
 
 
@@ -1166,7 +1166,7 @@
   }
 
   .event-log {
-    bottom: 272px;
+    bottom: 148px;
     width: min(380px, calc(100vw - 24px));
   }
 
@@ -1205,7 +1205,7 @@
   }
 
   .brand-panel h1 {
-    font-size: 15px;
+    font-size: 17px;
     letter-spacing: 0.06em;
   }
 
@@ -1216,7 +1216,7 @@
 
   .clock {
     min-width: 39px;
-    font-size: 10px;
+    font-size: 12px;
   }
 
   .mission-strip {
@@ -1229,7 +1229,7 @@
   }
 
   .mission-strip strong {
-    font-size: 10px;
+    font-size: 12px;
   }
 
   .inspector {
@@ -1255,21 +1255,21 @@
   }
 
   .part-row .part-name {
-    font-size: 9px;
+    font-size: 10.5px;
   }
 
   .part-row .part-value {
-    font-size: 10px;
+    font-size: 11.5px;
   }
 
   .event-log {
-    bottom: 211px;
+    bottom: 125px;
     left: 7px;
     width: min(270px, calc(100vw - 14px));
   }
 
   .event-log li {
-    font-size: 11.5px;
+    font-size: 12.5px;
   }
 
   .event-log li:nth-child(n + 3) {
@@ -1307,7 +1307,7 @@
   .loot-panel {
     top: auto;
     right: 7px;
-    bottom: 190px;
+    bottom: 120px;
     left: auto;
     width: min(310px, calc(100vw - 14px));
     max-height: min(380px, calc(100vh - 350px));
@@ -1361,7 +1361,7 @@
   .minimap-panel {
     top: auto;
     right: 7px;
-    bottom: 86px;
+    bottom: 7px;
     width: 134px;
     padding: 5px;
   }

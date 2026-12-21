@@ -11,9 +11,10 @@ export const S = {
   worldClearedAnnounced: false,
   helpOpen: false,
   settingsOpen: false,
+  inventoryOpen: false,
   helpWasPaused: false,
   settingsWasPaused: false,
-  buildMode: false,
+  inventoryWasPaused: false,
   aimPart: 'any',
   selection: [],
   focusPlayerId: null,
@@ -26,7 +27,6 @@ export const S = {
   squads: {},
   obstacles: [],
   containers: [],
-  shacks: [],
   limbs: [],
   camps: [],
   zones: [],
@@ -88,6 +88,7 @@ export const S = {
     lastUiUpdate: 0,
     lastMinimapUpdate: 0,
     menuVersion: '',
+    inventoryVersion: '',
     minimapDragging: false
   },
   runtime: {
@@ -102,7 +103,6 @@ export const S = {
     visibleContainers: 0,
     visibleUnits: 0,
     visibleCamps: 0,
-    visibleShacks: 0,
     visibleLimbs: 0,
     drawnTerrainWidth: WORLD.w,
     drawnTerrainHeight: WORLD.h
@@ -120,14 +120,16 @@ export function nextIdValue(prefix) {
 }
 
 export function emptyInventory() {
-  return { food: 0, medkit: 0, scrap: 0, weapons: [], armors: [] };
+  return { food: 0, medkit: 0, scrap: 0, cloth: 0, parts: 0, weapons: [], armors: [] };
 }
 
-export function inventory(food, medkit, scrap, weapons, armors) {
+export function inventory(food, medkit, scrap, weapons, armors, cloth, parts) {
   return {
     food: food || 0,
     medkit: medkit || 0,
     scrap: scrap || 0,
+    cloth: cloth || 0,
+    parts: parts || 0,
     weapons: (weapons || []).slice(),
     armors: (armors || []).slice()
   };
@@ -143,13 +145,6 @@ export function findUnit(id) {
 export function findContainer(id) {
   for (let i = 0; i < S.containers.length; i += 1) {
     if (S.containers[i].id === id) return S.containers[i];
-  }
-  return null;
-}
-
-export function findShack(id) {
-  for (let i = 0; i < S.shacks.length; i += 1) {
-    if (S.shacks[i].id === id) return S.shacks[i];
   }
   return null;
 }
@@ -198,7 +193,7 @@ export function clearCollection(collection) {
 }
 
 export function resetCollections() {
-  ['units', 'obstacles', 'containers', 'shacks', 'limbs', 'camps', 'zones', 'particles', 'floaters', 'logs', 'dustMotes', 'decals'].forEach(function clearArray(key) {
+  ['units', 'obstacles', 'containers', 'limbs', 'camps', 'zones', 'particles', 'floaters', 'logs', 'dustMotes', 'decals'].forEach(function clearArray(key) {
     S[key].length = 0;
   });
   Object.keys(S.squads).forEach(function clearSquad(key) { delete S.squads[key]; });
@@ -209,6 +204,5 @@ export function resetCollections() {
   S.activeLoot = null;
   S.activeLooterId = null;
   S.aimPart = 'any';
-  S.buildMode = false;
 }
 

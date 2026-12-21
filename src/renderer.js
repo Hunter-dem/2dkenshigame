@@ -6,9 +6,8 @@ import {
 } from './utils.js';
 import { t } from './i18n.js';
 import { isArmUsable, getAverageBodyCondition, getTotalBleed } from './body.js';
-import { canPlaceShack } from './world.js';
 
-const { camera, view, pointer, units, obstacles, containers, shacks, limbs, camps, zones, particles, floaters, selection } = S;
+const { camera, view, pointer, units, obstacles, containers, limbs, camps, zones, particles, floaters, selection } = S;
 
 let canvas = null;
 let ctx = null;
@@ -391,64 +390,6 @@ function drawCorrugatedRect(g, x, y, w, h, vertical, alpha, baseColor, lineColor
   g.restore();
 }
 
-function drawShackBase(shack) {
-  const g = ctx;
-  const p = clamp(shack.progress, 0, 1), w = 102, h = 82, halfW = w * 0.5, halfH = h * 0.5;
-  g.save(); g.translate(shack.x, shack.y);
-  g.fillStyle = 'rgba(7, 6, 5, ' + (0.2 + p * 0.28) + ')'; g.beginPath(); g.ellipse(10, 14, 69, 51, -0.04, 0, Math.PI * 2); g.fill();
-  g.fillStyle = 'rgba(30, 23, 17, ' + (0.22 + p * 0.2) + ')'; roundedRectPath(g, -halfW, -halfH, w, h, 5); g.fill();
-  if (p > 0.12) {
-    g.save(); g.globalAlpha = clamp((p - 0.1) * 1.4, 0, 0.75);
-    for (let py = -halfH + 5; py < halfH - 3; py += 10) { g.fillStyle = '#3a2c20'; g.fillRect(-halfW + 4, py, w - 8, 7); g.fillStyle = 'rgba(130, 92, 52, 0.14)'; g.fillRect(-halfW + 4, py, w - 8, 1); }
-    g.restore();
-  }
-  if (shack.built) {
-    const glow = g.createRadialGradient(4, 5, 2, 4, 5, 57); glow.addColorStop(0, 'rgba(193, 129, 68, 0.22)'); glow.addColorStop(0.52, 'rgba(130, 74, 42, 0.1)'); glow.addColorStop(1, 'rgba(40, 26, 18, 0)');
-    g.fillStyle = glow; g.fillRect(-halfW, -halfH, w, h);
-  }
-  if (p >= 0.24) { drawCorrugatedRect(g, halfW - 4, -halfH, 8, h, true, 0.95, '#5a372a'); drawCorrugatedRect(g, -halfW, -halfH, w, 8, false, 0.95, '#50362b'); }
-  if (p >= 0.46) { drawCorrugatedRect(g, -halfW, halfH - 8, w, 8, false, 0.95, '#633c2c'); drawCorrugatedRect(g, -halfW, -halfH, 8, 29, true, 0.94, '#4b342b'); drawCorrugatedRect(g, -halfW, 12, 8, halfH - 12, true, 0.94, '#56372b'); }
-  if (p >= 0.7) { drawCorrugatedRect(g, halfW - 12, -25, 5, 26, false, 0.85, '#6f4631'); g.fillStyle = 'rgba(10, 8, 7, 0.5)'; g.fillRect(-halfW + 2, -10, 5, 22); }
-  g.strokeStyle = '#2a211a'; g.lineCap = 'square'; g.lineWidth = 5; g.strokeRect(-halfW + 2, -halfH + 2, w - 4, h - 4);
-  g.strokeStyle = 'rgba(127, 89, 52, 0.5)'; g.lineWidth = 1.3; g.strokeRect(-halfW + 1, -halfH + 1, w - 2, h - 2);
-  [[-halfW, -halfH], [halfW, -halfH], [-halfW, halfH], [halfW, halfH]].forEach(function post(point) { g.fillStyle = '#211a15'; g.fillRect(point[0] - 4, point[1] - 5, 8, 9); g.fillStyle = '#4d3627'; g.fillRect(point[0] - 3, point[1] - 4, 6, 6); });
-  if (!shack.built && p < 0.86) {
-    g.strokeStyle = 'rgba(114, 79, 48, ' + (0.78 - p * 0.35) + ')'; g.lineWidth = 2.5; g.beginPath(); g.moveTo(-halfW, halfH); g.lineTo(-halfW + 32, -halfH); g.moveTo(halfW, -halfH); g.lineTo(halfW - 28, halfH); g.stroke();
-    g.strokeStyle = 'rgba(191, 144, 78, 0.42)'; g.lineWidth = 1; g.beginPath(); g.moveTo(-halfW + 17, -halfH); g.lineTo(-halfW + 17, -halfH - 9); g.moveTo(halfW - 14, halfH); g.lineTo(halfW - 14, halfH + 8); g.stroke();
-  }
-  if (shack.built) { g.fillStyle = '#3e3024'; g.beginPath(); g.moveTo(-halfW - 3, -9); g.lineTo(-halfW - 16, 5); g.lineTo(-halfW - 10, 16); g.lineTo(-halfW - 2, 11); g.closePath(); g.fill(); g.strokeStyle = 'rgba(22, 16, 12, 0.55)'; g.lineWidth = 1; g.stroke(); }
-  g.restore();
-}
-
-function drawShackRoof(shack) {
-  const p = clamp(shack.progress, 0, 1);
-  if (p < 0.63) return;
-  const g = ctx, w = 112, h = 91, halfW = w * 0.5, halfH = h * 0.5, covered = clamp((p - 0.63) / 0.37, 0, 1);
-  const occupied = units.some(function occupant(unit) { return unit.sheltering && unit.shelterId === shack.id; });
-  g.save(); g.translate(shack.x, shack.y); g.rotate(-0.025);
-  const sheets = 5, visibleSheets = shack.built ? sheets : Math.max(1, Math.ceil(covered * sheets)), sheetW = w / sheets;
-  const colors = ['#51362b', '#5c3b2c', '#46342c', '#67412f', '#4b3830'];
-  for (let i = 0; i < visibleSheets; i += 1) {
-    const sx = -halfW + i * sheetW - (i === 0 ? 3 : 0), sw = sheetW + 3, offsetY = i % 2 ? -2 : 2;
-    g.save(); g.globalAlpha = shack.built ? (occupied ? 0.7 : 0.94) : 0.92;
-    drawCorrugatedRect(g, sx, -halfH + offsetY, sw, h - Math.abs(offsetY) * 1.3, false, 1, colors[i], 'rgba(21, 16, 13, 0.47)'); g.restore();
-  }
-  if (covered > 0.45) {
-    g.save(); g.globalAlpha = shack.built ? (occupied ? 0.48 : 0.85) : 0.75; g.strokeStyle = '#281f19'; g.lineWidth = 6;
-    g.beginPath(); g.moveTo(-halfW, -halfH + 4); g.lineTo(halfW, -halfH + 4); g.moveTo(-halfW, halfH - 4); g.lineTo(halfW, halfH - 4); g.moveTo(-halfW, halfH - 4); g.lineTo(halfW, -halfH + 4); g.stroke();
-    g.strokeStyle = 'rgba(128, 88, 51, 0.48)'; g.lineWidth = 1.4; g.stroke(); g.restore();
-  }
-  if (shack.built) {
-    g.save(); g.globalAlpha = occupied ? 0.6 : 0.88;
-    g.fillStyle = '#75462f'; g.beginPath(); g.moveTo(-halfW + 19, -halfH + 16); g.lineTo(-halfW + 45, -halfH + 13); g.lineTo(-halfW + 42, -halfH + 36); g.lineTo(-halfW + 16, -halfH + 32); g.closePath(); g.fill(); g.strokeStyle = 'rgba(20, 15, 12, 0.6)'; g.lineWidth = 1.2; g.stroke();
-    g.fillStyle = 'rgba(180, 143, 87, 0.45)'; for (let b = 0; b < 5; b += 1) { g.beginPath(); g.arc(-halfW + 22 + b * 5, -halfH + 18 + (b % 2) * 11, 1.2, 0, Math.PI * 2); g.fill(); }
-    g.fillStyle = '#2b2622'; g.beginPath(); g.arc(halfW - 22, -halfH + 22, 7, 0, Math.PI * 2); g.fill(); g.strokeStyle = '#5e4535'; g.lineWidth = 3; g.stroke(); g.fillStyle = '#171310'; g.beginPath(); g.arc(halfW - 22, -halfH + 22, 3.5, 0, Math.PI * 2); g.fill();
-    g.restore();
-    if (occupied) { g.save(); g.globalAlpha = 0.5; g.fillStyle = '#1b1511'; g.beginPath(); g.ellipse(-12, 7, 16, 12, 0, 0, Math.PI * 2); g.fill(); g.restore(); }
-  }
-  g.restore();
-}
-
 function drawSeveredLimbObject(limb) {
   const g = ctx, scale = limb.part === 'lleg' || limb.part === 'rleg' ? 1.16 : 1;
   g.save(); g.translate(limb.x, limb.y);
@@ -616,12 +557,9 @@ function drawUnit(unit) {
   const scale = unit.role === 'brute' ? 1.13 : unit.role === 'leader' ? 1.06 : 1;
   const moving = unit.moving, walk = moving ? Math.sin(unit.walkPhase) : 0;
   const bob = moving ? Math.abs(Math.sin(unit.walkPhase)) * 0.7 : Math.sin(view.realTime * 1.8 + unit.paletteSeed) * 0.2;
-  const building = unit.order && unit.order.type === 'build';
-  let attackArc = 0;
-  if (building) attackArc = Math.max(0, Math.sin(unit.buildingAnim));
-  else if (unit.attackAnim > 0) attackArc = Math.sin((1 - unit.attackAnim) * Math.PI);
+  const attackArc = unit.attackAnim > 0 ? Math.sin((1 - unit.attackAnim) * Math.PI) : 0;
   g.save(); g.translate(unit.x, unit.y);
-  g.fillStyle = 'rgba(7, 6, 5, ' + (unit.sheltering ? 0.28 : 0.47) + ')'; g.beginPath(); g.ellipse(3.3, 5.1, 13.6 * scale, 8.2 * scale, 0, 0, Math.PI * 2); g.fill();
+  g.fillStyle = 'rgba(7, 6, 5, 0.47)'; g.beginPath(); g.ellipse(3.3, 5.1, 13.6 * scale, 8.2 * scale, 0, 0, Math.PI * 2); g.fill();
   g.rotate(unit.angle); g.scale(scale, scale); g.translate(0, -bob);
   drawUnitLeg(g, unit, 'lleg', -1, colors, -walk * 5.6);
   drawUnitLeg(g, unit, 'rleg', 1, colors, walk * 5.6);
@@ -632,7 +570,7 @@ function drawUnit(unit) {
   drawUnitGear(g, unit);
   const larmUsable = isArmUsable(unit, 'larm'), rarmUsable = isArmUsable(unit, 'rarm');
   let leftHandX = 10.2, leftHandY = -5.8;
-  if (rarmUsable && unit.weapon && !building && !larmUsable) { leftHandX -= 2.2; leftHandY += 1.2; }
+  if (rarmUsable && unit.weapon && !larmUsable) { leftHandX -= 2.2; leftHandY += 1.2; }
   else if (attackArc > 0 && rarmUsable) { leftHandX = 11.8; leftHandY = -3.4; }
   drawUnitArm(g, unit, 'larm', -1, colors, leftHandX, leftHandY, rarmUsable ? attackArc : 0, false);
   const torsoGradient = g.createLinearGradient(-7, -6, 7, 6); torsoGradient.addColorStop(0, colors.tunic); torsoGradient.addColorStop(1, '#3b2d25');
@@ -644,11 +582,9 @@ function drawUnit(unit) {
   if (unit.faction === 'player') { g.fillStyle = '#b8904f'; g.beginPath(); g.arc(-4.2, -5.1, 1.8, 0, Math.PI * 2); g.fill(); }
   if (unit.role === 'leader' && unit.faction === 'bandits') { g.strokeStyle = '#7b342a'; g.lineWidth = 2.1; g.beginPath(); g.moveTo(4.4, -4.6); g.lineTo(2.6, -9.4); g.moveTo(4.2, 4.6); g.lineTo(1.6, 8.8); g.stroke(); }
   let rightHandX = 10.6 + attackArc * 6.3, rightHandY = 6.1 - attackArc * 4.2;
-  if (building) { rightHandY = 5.8 - attackArc * 2.8; rightHandX = 11.4 + attackArc * 5.2; }
-  const activeWeapon = building && rarmUsable ? 'crowbar' : (rarmUsable && unit.weapon ? unit.weapon : null);
+  const activeWeapon = rarmUsable && unit.weapon ? unit.weapon : null;
   let weaponAngle = 0.08;
-  if (building) weaponAngle = lerp(0.72, -0.58, attackArc);
-  else if (unit.attackAnim > 0) weaponAngle = lerp(0.88, -0.92, 1 - unit.attackAnim);
+  if (unit.attackAnim > 0) weaponAngle = lerp(0.88, -0.92, 1 - unit.attackAnim);
   else if (moving) weaponAngle = 0.06 + Math.sin(unit.walkPhase) * 0.035;
   if (activeWeapon && rarmUsable) { g.save(); g.translate(rightHandX - (unit.attackAnim > 0 ? 2.2 * attackArc : 0), rightHandY); g.rotate(weaponAngle); drawWeaponShape(g, activeWeapon, 1.06); g.restore(); }
   drawUnitArm(g, unit, 'rarm', 1, colors, rightHandX, rightHandY, activeWeapon ? attackArc : 0, !!activeWeapon);
@@ -690,7 +626,6 @@ function getOrderDestination(unit) {
   if (order.type === 'attack') { const target = units.find(function find(id) { return id.id === order.targetId; }); return target ? { x: target.x, y: target.y, hostile: true, kind: 'attack' } : null; }
   if (order.type === 'loot') { const source = order.targetKind === 'unit' ? units.find(function find(id) { return id.id === order.targetId; }) : containers.find(function find(id) { return id.id === order.targetId; }); return source ? { x: source.x, y: source.y, hostile: false, kind: 'loot' } : null; }
   if (order.type === 'rescue') { const target = units.find(function find(id) { return id.id === order.targetId; }); return target ? { x: target.x, y: target.y, hostile: false, kind: 'rescue' } : null; }
-  if (order.type === 'shelter' || order.type === 'build') { const shack = shacks.find(function find(id) { return id.id === order.targetId; }); return shack ? { x: shack.x, y: shack.y, hostile: false, kind: order.type } : null; }
   return null;
 }
 
@@ -706,7 +641,7 @@ function drawOrderIndicators() {
       const first = selected.find(function same(other) { return other.order && other.order.type === 'move' && other.order.moveId === unit.order.moveId; });
       if (first !== unit) return;
     }
-    if (['attack', 'loot', 'shelter', 'rescue', 'build'].indexOf(destination.kind) !== -1) {
+    if (['attack', 'loot', 'rescue'].indexOf(destination.kind) !== -1) {
       const first = selected.find(function same(other) { return other.order && other.order.type === destination.kind && other.order.targetId === unit.order.targetId; });
       if (first !== unit) return;
     }
@@ -720,21 +655,6 @@ function drawOrderIndicators() {
   g.restore();
 }
 
-function drawBuildGhost() {
-  if (!S.buildMode || !pointer.inside) return;
-  const g = ctx, x = clamp(pointer.worldX, 0, WORLD.w), y = clamp(pointer.worldY, 0, WORLD.h), valid = canPlaceShack(x, y);
-  g.save(); g.translate(x, y);
-  g.fillStyle = valid ? 'rgba(169, 132, 73, 0.13)' : 'rgba(135, 53, 43, 0.16)'; g.strokeStyle = valid ? 'rgba(207, 166, 96, 0.74)' : 'rgba(182, 76, 62, 0.8)'; g.lineWidth = 1.7; g.setLineDash([8, 6]);
-  g.beginPath(); g.arc(0, 0, 67, 0, Math.PI * 2); g.fill(); g.stroke(); g.setLineDash([]); g.rotate(-0.025); g.globalAlpha = valid ? 0.72 : 0.48;
-  g.fillStyle = valid ? '#5a3a2b' : '#4c2925'; g.fillRect(-51, -41, 102, 82); g.strokeStyle = 'rgba(211, 172, 104, 0.62)'; g.lineWidth = 3; g.strokeRect(-51, -41, 102, 82);
-  g.strokeStyle = 'rgba(24, 18, 14, 0.58)'; g.lineWidth = 1.2;
-  for (let px = -43; px < 49; px += 14) { g.beginPath(); g.moveTo(px, -39); g.lineTo(px, 39); g.stroke(); }
-  g.beginPath(); g.moveTo(-49, -39); g.lineTo(49, 39); g.moveTo(49, -39); g.lineTo(-49, 39); g.stroke();
-  g.globalAlpha = 1; g.font = '700 12px "Courier New", monospace'; g.textAlign = 'center'; g.lineWidth = 3.5; g.strokeStyle = 'rgba(10, 8, 6, 0.82)'; g.fillStyle = valid ? '#d0b176' : '#cf8d7a';
-  const label = t(valid ? 'build.can' : 'build.blocked'); g.strokeText(label, 0, -80); g.fillText(label, 0, -80);
-  g.restore();
-}
-
 function drawUnitBar(unit, scale, labeled) {
   const g = ctx, width = 38, x = unit.x - width * 0.5, y = unit.y - 25 * scale - (labeled ? 11 : 0);
   const torsoRatio = clamp(unit.parts.torso.hp / unit.parts.torso.max, 0, 1), headRatio = clamp(unit.parts.head.hp / unit.parts.head.max, 0, 1), body = torsoRatio * 0.6 + headRatio * 0.4, blood = clamp(unit.blood / 100, 0, 1);
@@ -742,7 +662,6 @@ function drawUnitBar(unit, scale, labeled) {
   g.fillStyle = 'rgba(3, 3, 2, 0.76)'; g.fillRect(x, y, width, 2.6); g.fillRect(x, y + 3.5, width, 1.9);
   g.fillStyle = body > 0.5 ? '#928c64' : body > 0.25 ? '#a67b42' : '#8a4133'; g.fillRect(x, y, width * body, 2.6);
   g.fillStyle = blood > 0.35 ? '#78302a' : '#8e4438'; g.fillRect(x, y + 3.5, width * blood, 1.9);
-  if (unit.sheltering) { g.fillStyle = '#c3a568'; g.beginPath(); g.moveTo(x - 6, y + 4.5); g.lineTo(x - 10.5, y + 1); g.lineTo(x - 6, y - 2.5); g.closePath(); g.fill(); }
   if (unit.carriedCorpseId) { g.fillStyle = '#b8a379'; g.fillRect(x + width + 3, y, 2.2, 5.2); g.fillRect(x + width + 6, y + 1, 1.8, 4.2); }
   if (labeled) {
     g.font = '700 10px "Courier New", monospace'; g.textAlign = 'center'; g.lineWidth = 3.4; g.strokeStyle = 'rgba(9, 7, 6, 0.9)';
@@ -762,7 +681,7 @@ function drawUnitOverlays() {
     if (unit.state === 'active') {
       const radius = 16.2 * scale;
       if (isSelected) {
-        g.save(); g.translate(unit.x, unit.y); g.rotate(view.realTime * 0.16 + unit.paletteSeed); g.strokeStyle = unit.sheltering ? 'rgba(211, 170, 94, 0.88)' : 'rgba(190, 149, 83, 0.84)'; g.lineWidth = 1.6;
+        g.save(); g.translate(unit.x, unit.y); g.rotate(view.realTime * 0.16 + unit.paletteSeed); g.strokeStyle = 'rgba(190, 149, 83, 0.84)'; g.lineWidth = 1.6;
         for (let a = 0; a < 4; a += 1) { g.beginPath(); g.arc(0, 0, radius, a * Math.PI * 0.5 + 0.18, a * Math.PI * 0.5 + 1.2); g.stroke(); }
         g.rotate(-view.realTime * 0.16 - unit.paletteSeed); g.fillStyle = 'rgba(200, 158, 86, 0.78)'; g.beginPath(); g.moveTo(0, -radius - 5); g.lineTo(-3.2, -radius - 10); g.lineTo(3.2, -radius - 10); g.closePath(); g.fill(); g.restore();
       }
@@ -891,27 +810,23 @@ export function renderWorld() {
   }
   drawWorldLabels(left, top, right, bottom);
   drawOrderIndicators();
-  drawBuildGhost();
 
   const drawables = [];
-  let visibleObstacles = 0, visibleContainers = 0, visibleUnits = 0, visibleCamps = 0, visibleShacks = 0, visibleLimbs = 0;
+  let visibleObstacles = 0, visibleContainers = 0, visibleUnits = 0, visibleCamps = 0, visibleLimbs = 0;
   obstacles.forEach(function addObstacleDrawable(obstacle) { if (inView(obstacle, 35, obstacle.r)) { drawables.push({ y: obstacle.y, kind: 'obstacle', item: obstacle }); visibleObstacles += 1; } });
   containers.forEach(function addContainerDrawable(container) { if (inView(container, 25, container.r)) { drawables.push({ y: container.y, kind: 'container', item: container }); visibleContainers += 1; } });
   limbs.forEach(function addLimbDrawable(limb) { if (inView(limb, 30, 24)) { drawables.push({ y: limb.y + 1, kind: 'limb', item: limb }); visibleLimbs += 1; } });
-  shacks.forEach(function addShackDrawable(shack) { if (inView(shack, 30, 75)) { drawables.push({ y: shack.y - 4, kind: 'shack', item: shack }); visibleShacks += 1; } });
   camps.forEach(function addCampDrawable(camp) { if (inView(camp, 30, 125)) { drawables.push({ y: camp.y - 8, kind: 'camp', item: camp }); visibleCamps += 1; } });
   units.forEach(function addUnitDrawable(unit) { if (!unit.carriedById && inView(unit, 15, 24)) { drawables.push({ y: unit.y, kind: 'unit', item: unit }); visibleUnits += 1; } });
-  Object.assign(S.renderStats, { visibleObstacles: visibleObstacles, visibleContainers: visibleContainers, visibleUnits: visibleUnits, visibleCamps: visibleCamps, visibleShacks: visibleShacks, visibleLimbs: visibleLimbs, drawnTerrainWidth: Math.round(right - left), drawnTerrainHeight: Math.round(bottom - top) });
+  Object.assign(S.renderStats, { visibleObstacles: visibleObstacles, visibleContainers: visibleContainers, visibleUnits: visibleUnits, visibleCamps: visibleCamps, visibleLimbs: visibleLimbs, drawnTerrainWidth: Math.round(right - left), drawnTerrainHeight: Math.round(bottom - top) });
   drawables.sort(function sortDepth(a, b) { return a.y - b.y; });
   drawables.forEach(function drawEntry(entry) {
     if (entry.kind === 'obstacle') drawObstacle(entry.item);
     else if (entry.kind === 'container') drawContainer(entry.item);
     else if (entry.kind === 'limb') drawSeveredLimbObject(entry.item);
     else if (entry.kind === 'unit') drawUnit(entry.item);
-    else if (entry.kind === 'camp') drawCamp(entry.item);
-    else drawShackBase(entry.item);
+    else drawCamp(entry.item);
   });
-  shacks.forEach(function roof(shack) { if (inView(shack, 30, 75)) drawShackRoof(shack); });
   drawParticles(); drawFloaters(); drawUnitOverlays();
   g.restore();
   drawScreenEffects(); drawSelectionBox();
@@ -928,7 +843,6 @@ export function drawMinimap() {
   obstacles.forEach(function dot(obstacle) { const size = Math.max(1.1, obstacle.r * sx * 0.48); g.beginPath(); g.arc(obstacle.x * sx, obstacle.y * sy, size, 0, Math.PI * 2); g.fill(); });
   camps.forEach(function camp(campItem) { g.fillStyle = 'rgba(104, 59, 43, 0.45)'; g.beginPath(); g.arc(campItem.x * sx, campItem.y * sy, 3.2, 0, Math.PI * 2); g.fill(); });
   containers.forEach(function cache(container) { if (container.depleted) return; g.fillStyle = 'rgba(166, 146, 112, 0.68)'; g.fillRect(container.x * sx - 0.8, container.y * sy - 0.8, 1.6, 1.6); });
-  shacks.forEach(function marker(shack) { g.fillStyle = shack.built ? '#bd8952' : 'rgba(188, 139, 79, 0.68)'; g.fillRect(shack.x * sx - 2.8, shack.y * sy - 2.3, 5.6, 4.6); g.strokeStyle = 'rgba(19, 14, 11, 0.8)'; g.lineWidth = 0.7; g.strokeRect(shack.x * sx - 2.8, shack.y * sy - 2.3, 5.6, 4.6); });
   units.forEach(function bandit(unit) { if (unit.faction !== 'bandits' || unit.carriedById) return; const broken = S.squads[unit.squadId] && S.squads[unit.squadId].brokenUntil > S.simTime; g.fillStyle = unit.state === 'active' ? (broken ? '#d0a05e' : '#c65346') : 'rgba(106, 55, 48, 0.52)'; g.beginPath(); g.arc(unit.x * sx, unit.y * sy, unit.state === 'active' ? 1.9 : 1.2, 0, Math.PI * 2); g.fill(); });
   units.forEach(function player(unit) {
     if (unit.faction !== 'player' || unit.carriedById) return; const x = unit.x * sx, y = unit.y * sy;
@@ -1099,10 +1013,10 @@ export function renderMenuPreviewCard(target, time, theme) {
   g.save(); g.translate(panX, panY);
   g.fillStyle = 'rgba(27,21,16,0.23)'; g.beginPath(); g.moveTo(-30, 80); g.bezierCurveTo(80, 55, 150, 112, 230, 84); g.bezierCurveTo(300, 60, 340, 78, 400, 56); g.lineTo(400, 104); g.bezierCurveTo(330, 120, 290, 102, 225, 130); g.bezierCurveTo(150, 156, 80, 104, -30, 128); g.closePath(); g.fill();
   const local = mulberry32(0x51a7); for (let i = 0; i < 150; i += 1) { g.fillStyle = local() > 0.5 ? 'rgba(20,15,12,0.16)' : 'rgba(190,144,84,0.09)'; g.beginPath(); g.arc(local() * width, local() * height, 0.5 + local() * 1.8, 0, Math.PI * 2); g.fill(); }
-  // Камни, ржавый тягач и хибара.
+  // Камни, ржавый тягач и брошенные ящики с припасами.
   [[38, 48, 20], [292, 40, 15], [326, 154, 19], [70, 162, 14]].forEach(function rock(item) { g.fillStyle = 'rgba(8,7,6,0.38)'; g.beginPath(); g.ellipse(item[0] + 5, item[1] + 6, item[2] * 1.1, item[2] * 0.62, 0, 0, Math.PI * 2); g.fill(); g.fillStyle = '#43382f'; g.beginPath(); g.moveTo(item[0] - item[2], item[1]); g.lineTo(item[0] - item[2] * 0.5, item[1] - item[2] * 0.7); g.lineTo(item[0] + item[2] * 0.55, item[1] - item[2] * 0.55); g.lineTo(item[0] + item[2], item[1] + item[2] * 0.2); g.lineTo(item[0], item[1] + item[2] * 0.65); g.closePath(); g.fill(); });
   g.save(); g.translate(266 + Math.sin(time * 0.3) * 2, 104); g.rotate(-0.35); g.fillStyle = 'rgba(7,6,5,0.38)'; g.beginPath(); g.ellipse(5, 8, 42, 20, 0, 0, Math.PI * 2); g.fill(); g.fillStyle = '#4d3025'; roundedRectPath(g, -34, -18, 68, 36, 6); g.fill(); g.fillStyle = '#2a2420'; g.fillRect(-20, -13, 22, 26); g.fillStyle = '#1a1714'; g.beginPath(); g.arc(-19, 17, 8, 0, Math.PI * 2); g.arc(20, 17, 8, 0, Math.PI * 2); g.arc(-19, -17, 8, 0, Math.PI * 2); g.arc(20, -17, 8, 0, Math.PI * 2); g.fill(); g.restore();
-  g.save(); g.translate(103, 142); g.fillStyle = '#51372a'; g.fillRect(-24, -19, 48, 38); g.strokeStyle = '#281f19'; g.lineWidth = 3; g.strokeRect(-24, -19, 48, 38); g.strokeStyle = 'rgba(20,15,12,.45)'; g.lineWidth = 1; for (let x = -18; x < 23; x += 7) { g.beginPath(); g.moveTo(x, -17); g.lineTo(x, 17); g.stroke(); } g.fillStyle = 'rgba(190,126,63,0.22)'; g.beginPath(); g.arc(0, 0, 28, 0, Math.PI * 2); g.fill(); g.restore();
+  g.save(); g.translate(103, 143); g.rotate(-0.12); g.fillStyle = 'rgba(6,5,4,0.38)'; g.beginPath(); g.ellipse(5, 11, 36, 18, 0, 0, Math.PI * 2); g.fill(); g.fillStyle = '#594030'; g.fillRect(-28, -16, 36, 29); g.strokeStyle = '#281f19'; g.lineWidth = 2.5; g.strokeRect(-28, -16, 36, 29); g.strokeStyle = 'rgba(190,147,86,0.34)'; g.lineWidth = 1.2; g.beginPath(); g.moveTo(-22, -12); g.lineTo(-22, 9); g.moveTo(2, -12); g.lineTo(2, 9); g.stroke(); g.fillStyle = '#46362c'; g.fillRect(-2, 2, 29, 22); g.strokeStyle = '#221b17'; g.lineWidth = 2; g.strokeRect(-2, 2, 29, 22); g.fillStyle = '#b28b54'; g.beginPath(); g.arc(12, 13, 2.2, 0, Math.PI * 2); g.fill(); g.restore();
   // Два выделенных бродяги и бандитский разъезд.
   function tinyUnit(x, y, faction, selected, angle) { g.save(); g.translate(x, y); if (selected) { g.strokeStyle = pal.rim; g.lineWidth = 1.3; g.setLineDash([4, 3]); g.beginPath(); g.arc(0, 0, 13, 0, Math.PI * 2); g.stroke(); g.setLineDash([]); } g.fillStyle = 'rgba(6,5,4,0.42)'; g.beginPath(); g.ellipse(3, 5, 12, 7, 0, 0, Math.PI * 2); g.fill(); g.rotate(angle); g.fillStyle = faction === 'player' ? '#75603f' : '#5a342d'; g.beginPath(); g.ellipse(-2, 0, 8, 6, 0, 0, Math.PI * 2); g.fill(); g.fillStyle = faction === 'player' ? '#b08a4f' : '#71392f'; g.beginPath(); g.arc(7, 0, 4.2, 0, Math.PI * 2); g.fill(); g.strokeStyle = faction === 'player' ? '#9a927d' : '#6d5647'; g.lineWidth = 2; g.beginPath(); g.moveTo(8, faction === 'player' ? 5 : -5); g.lineTo(27, faction === 'player' ? 5 : -5); g.stroke(); g.restore(); }
   const playerBob = Math.sin(time * 1.8) * 2;

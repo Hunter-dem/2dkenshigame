@@ -86,7 +86,6 @@ export function checkSquadCollapse() {
     S.gameEnded = true;
     S.paused = true;
     S.selection.length = 0;
-    S.buildMode = false;
     return;
   }
   const enemiesAlive = S.units.some(function enemyAlive(unit) {

@@ -1,15 +1,14 @@
 // Мышь, касание, клавиатура, выбор бойцов и контекстные приказы.
 import {
-  S, findUnit, findContainer, findShack, findObstacle, findLimb, activeSelectedUnits
+  S, findUnit, findContainer, findObstacle, findLimb, activeSelectedUnits
 } from './state.js';
 import { WORLD, PART_INFO, ZOOM_MIN, ZOOM_MAX } from './config.js';
 import { clamp, distance, escapeHtml } from './utils.js';
 import { t } from './i18n.js';
 import { closeLoot, getLootEntries, openLoot } from './items.js';
 import {
-  issueMoveOrder, issueAttackOrder, issueLootOrder, issueRescueOrder, issueShelterOrder
+  issueMoveOrder, issueAttackOrder, issueLootOrder, issueRescueOrder
 } from './entities.js';
-import { assignBuilder, placeShack } from './construction.js';
 import { getSquadLabel } from './squads.js';
 import {
   getWorldCanvas, screenToWorld, clampCamera
@@ -68,10 +67,6 @@ export function pickAtWorld(x, y) {
   });
   if (bestDown && !bestActive) return { kind: 'unit', id: bestDown.id };
   if (bestActive) return { kind: 'unit', id: bestActive.id };
-  for (let i = S.shacks.length - 1; i >= 0; i -= 1) {
-    const shack = S.shacks[i];
-    if (Math.abs(x - shack.x) <= 58 && Math.abs(y - shack.y) <= 48) return { kind: 'shack', id: shack.id };
-  }
   let bestContainer = null, bestContainerDist = Infinity;
   S.containers.forEach(function pickContainer(container) {
     const dist = distance(x, y, container.x, container.y);
@@ -96,14 +91,13 @@ export function getHitObject(hit) {
   if (!hit) return null;
   if (hit.kind === 'unit') return findUnit(hit.id);
   if (hit.kind === 'container') return findContainer(hit.id);
-  if (hit.kind === 'shack') return findShack(hit.id);
   if (hit.kind === 'obstacle') return findObstacle(hit.id);
   if (hit.kind === 'limb') return findLimb(hit.id);
   return null;
 }
 
 function renderCursorTip() {
-  if (!pointer.inside || pointer.panning || pointer.selecting || S.buildMode || !S.hovered) { cursorTip.hidden = true; return; }
+  if (!pointer.inside || pointer.panning || pointer.selecting || !S.hovered) { cursorTip.hidden = true; return; }
   const object = getHitObject(S.hovered);
   if (!object) { cursorTip.hidden = true; return; }
   let title = '', note = '';
@@ -125,9 +119,6 @@ function renderCursorTip() {
     const count = getLootEntries(object).length;
     title = t(object.nameKey);
     note = count ? t('tip.containerItems', { count: count }) : t('tip.containerEmpty');
-  } else if (S.hovered.kind === 'shack') {
-    if (object.built) { title = t('tip.shack'); note = t('tip.shackNote'); }
-    else { title = t('tip.frame', { percent: Math.round(object.progress * 100) }); note = t(object.paused ? 'tip.framePaused' : 'tip.frameWorking'); }
   } else if (S.hovered.kind === 'limb') {
     title = t('tip.limb', { part: t(PART_INFO[object.part].labelKey).toLowerCase() }); note = t('tip.limbNote');
   } else if (S.hovered.kind === 'obstacle') {
@@ -150,7 +141,6 @@ export function refreshPointer() {
   renderCursorTip();
   if (!canvas) return;
   if (pointer.panning) canvas.style.cursor = 'grabbing';
-  else if (S.buildMode) canvas.style.cursor = pointer.inside && canPlaceShack(pointer.worldX, pointer.worldY) ? 'copy' : 'not-allowed';
   else if (S.hovered && S.hovered.kind === 'unit') { const unit = getHitObject(S.hovered); canvas.style.cursor = unit && unit.state === 'active' && unit.faction === 'bandits' ? 'crosshair' : 'pointer'; }
   else if (S.hovered) canvas.style.cursor = 'pointer';
   else canvas.style.cursor = pointer.down ? 'crosshair' : 'default';
@@ -185,8 +175,7 @@ function handleSelectClick(hit, shift) {
 }
 
 export function handleRightClickAt(worldX, worldY) {
-  if (S.gameEnded || S.helpOpen || S.settingsOpen) return;
-  if (S.buildMode) { S.buildMode = false; S.ui.squadVersion = ''; return; }
+  if (S.gameEnded || S.helpOpen || S.settingsOpen || S.inventoryOpen) return;
   const selected = activeSelectedUnits();
   if (!selected.length) { showToast('toast.noActiveOrder', null, 'danger'); return; }
   const hit = pickAtWorld(worldX, worldY), object = getHitObject(hit);
@@ -209,15 +198,6 @@ export function handleRightClickAt(worldX, worldY) {
     else issueLootOrder(S.selection, object);
     return;
   }
-  if (hit && hit.kind === 'shack' && object) {
-    S.focusTarget = hit;
-    if (object.built) issueShelterOrder(S.selection, object);
-    else {
-      const builder = assignBuilder(object, selected[0]);
-      if (builder) showToast('toast.builderBack', { name: unitName(builder) }); else showToast('toast.noWorker', null, 'danger');
-    }
-    return;
-  }
   S.focusTarget = null; issueMoveOrder(S.selection, worldX, worldY); S.ui.inspectorVersion = '';
 }
 
@@ -229,7 +209,7 @@ function updatePointerFromEvent(event) {
 }
 
 function onPointerDown(event) {
-  if (S.mode !== 'game' || S.settingsOpen || S.helpOpen || S.gameEnded) return;
+  if (S.mode !== 'game' || S.settingsOpen || S.helpOpen || S.inventoryOpen || S.gameEnded) return;
   updatePointerFromEvent(event);
   if (event.pointerType === 'mouse' && event.button === 2) { handleRightClickAt(pointer.worldX, pointer.worldY); event.preventDefault(); return; }
   if (event.pointerType === 'mouse' && event.button === 1) {
@@ -276,7 +256,6 @@ function onPointerUp(event) {
   updatePointerFromEvent(event); pointer.panning = false; pointer.selecting = false; pointer.down = false; pointer.button = -1; pointer.moved = false; pointer.longPress = false;
   if (wasPanning) { if (canvas) canvas.style.cursor = 'default'; return; }
   if (button !== 0 || wasLongPress || !canvas) return;
-  if (S.buildMode) { const tent = placeShack(pointer.worldX, pointer.worldY); if (tent) S.ui.squadVersion = ''; return; }
   if (wasSelecting) { finalizeSelectionBox(); return; }
   if (!wasMoved) handleSelectClick(pickAtWorld(pointer.worldX, pointer.worldY), pointer.shift || event.shiftKey);
 }
@@ -286,7 +265,7 @@ function onCanvasPointerLeave() { if (!pointer.down) { pointer.inside = false; S
 function onPointerCancel() { window.clearTimeout(touchHoldTimer); pointer.down = false; pointer.panning = false; pointer.selecting = false; pointer.moved = false; pointer.button = -1; pointer.longPress = false; S.ui.minimapDragging = false; }
 
 function onWheel(event) {
-  if (S.mode !== 'game' || S.helpOpen || S.settingsOpen || S.gameEnded) return;
+  if (S.mode !== 'game' || S.helpOpen || S.settingsOpen || S.inventoryOpen || S.gameEnded) return;
   updatePointerFromEvent(event); const before = screenToWorld(pointer.x, pointer.y);
   camera.zoom = clamp(camera.zoom * Math.exp(-event.deltaY * 0.0011), ZOOM_MIN, ZOOM_MAX);
   const after = screenToWorld(pointer.x, pointer.y); camera.x += before.x - after.x; camera.y += before.y - after.y; clampCamera(); event.preventDefault();
@@ -302,7 +281,7 @@ export function focusCameraOnSelection() {
 }
 
 export function updateCameraFromKeys(dt) {
-  if (S.mode !== 'game' || S.settingsOpen || S.helpOpen || S.gameEnded) return;
+  if (S.mode !== 'game' || S.settingsOpen || S.helpOpen || S.inventoryOpen || S.gameEnded) return;
   let dx = 0, dy = 0;
   if (keys.KeyW || keys.ArrowUp) dy -= 1; if (keys.KeyS || keys.ArrowDown) dy += 1; if (keys.KeyA || keys.ArrowLeft) dx -= 1; if (keys.KeyD || keys.ArrowRight) dx += 1;
   if (!dx && !dy) return;
@@ -313,6 +292,10 @@ export function updateCameraFromKeys(dt) {
 function onKeyDown(event) {
   if (S.mode !== 'game') return;
   const code = event.code;
+  if (S.inventoryOpen) {
+    if (code === 'Escape' || code === 'KeyI' || code === 'Tab') { event.preventDefault(); if (!event.repeat) S.actions.closeInventory(); }
+    return;
+  }
   if (code === 'F1' || code === 'KeyH') { event.preventDefault(); if (!event.repeat) { if (S.settingsOpen) return; if (S.helpOpen) S.actions.closeHelp(); else S.actions.openHelp(); } return; }
   if (S.helpOpen) { if (code === 'Escape') { event.preventDefault(); S.actions.closeHelp(); } return; }
   if (S.settingsOpen) { if (code === 'Escape') { event.preventDefault(); S.actions.closeSettings(); } return; }
@@ -321,12 +304,11 @@ function onKeyDown(event) {
   if (['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(code) || code.indexOf('Arrow') === 0) { keys[code] = true; event.preventDefault(); }
   if (event.repeat) return;
   if (code === 'Escape') {
-    if (S.buildMode) S.buildMode = false;
-    else if (S.activeLoot) closeLoot();
+    if (S.activeLoot) closeLoot();
     else S.actions.openSettings();
     event.preventDefault(); return;
   }
-  if (code === 'KeyB') S.actions.handleCommand('build');
+  if (code === 'KeyI' || code === 'Tab') { event.preventDefault(); S.actions.openInventory(); }
   else if (code === 'KeyQ') S.actions.handleCommand('medkit');
   else if (code === 'KeyR') S.actions.handleCommand('eat');
   else if (code === 'KeyG') S.actions.handleCommand('lootAll');

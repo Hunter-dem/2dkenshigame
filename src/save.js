@@ -69,7 +69,6 @@ export function writeSave() {
       units: S.units,
       squads: S.squads,
       containers: S.containers,
-      shacks: S.shacks,
       limbs: S.limbs,
       logs: S.logs,
       decals: S.decals.slice(-3500)
@@ -100,7 +99,6 @@ export function applySaveData(data) {
       if (unit.parts[part].bleed === undefined) unit.parts[part].bleed = 0;
       if (unit.parts[part].fractureTimer === undefined) unit.parts[part].fractureTimer = 0;
     });
-    if (unit.buildingId === undefined) unit.buildingId = null;
   });
   S.containers.length = 0;
   (data.containers || []).forEach(function addContainer(container) {
@@ -108,7 +106,6 @@ export function applySaveData(data) {
     container.loot = Object.assign(emptyInventory(), container.loot || {});
     S.containers.push(container);
   });
-  replaceArray(S.shacks, data.shacks || []);
   replaceArray(S.limbs, data.limbs || []);
   replaceArray(S.logs, data.logs || []);
   replaceArray(S.decals, data.decals || []);

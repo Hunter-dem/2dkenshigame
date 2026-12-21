@@ -1,5 +1,5 @@
 // Отряды, приказы, передвижение, ИИ бандитов и пошаговая симуляция выживания.
-import { S, findUnit, findShack, getLootSource, nextIdValue, getWeapon } from './state.js';
+import { S, findUnit, getLootSource, nextIdValue, getWeapon, emptyInventory } from './state.js';
 import {
   WORLD, ROLE_BODIES, BANDIT_NAME_KEYS, PARTS, PART_INFO, LIMB_PARTS,
   FIXED_DT, MAX_STEP_COUNT, COMA_DURATION, ZOOM_MIN
@@ -8,9 +8,7 @@ import {
   rnd, clamp, distance, turnToward, setRandomSeed, mulberry32
 } from './utils.js';
 import { t } from './i18n.js';
-import {
-  pushLog, showToast, addFloater, spawnDustPuff, spawnSparks, updateEffects
-} from './fx.js';
+import { showToast, addFloater, spawnDustPuff, updateEffects } from './fx.js';
 import {
   getCarryWeight, getCarryLimit, getLootEntries, openLoot, closeLoot
 } from './items.js';
@@ -19,9 +17,6 @@ import {
 } from './body.js';
 import { attemptAttack, useMedkit, eatFood, killUnit, sendToComa } from './combat.js';
 import { alertSquad } from './squads.js';
-import {
-  stopShelter, detachBuilderForOrder, ensureBuilders, assignBuilder, completeShack, getShackWorkPoint
-} from './construction.js';
 import { stampFootprint, stampBloodDrop, stainBlood } from './world.js';
 
 const LEGACY = WORLD.legacyScale;
@@ -49,12 +44,12 @@ export function createUnit(options) {
     skill: options.skill === undefined ? 0.5 : options.skill, parts: createParts(bodyRole),
     blood: 100, hunger: options.hunger === undefined ? 82 : options.hunger, state: 'active', comaTimer: 0,
     weapon: options.weapon || null, armor: options.armor || null,
-    inventory: options.inventory || { food: 0, medkit: 0, scrap: 0, weapons: [], armors: [] },
-    order: null, attackId: null, ai: null, sheltering: false, shelterId: null,
+    inventory: Object.assign(emptyInventory(), options.inventory || {}),
+    order: null, attackId: null, ai: null,
     carriedCorpseId: null, carriedById: null, attackCd: rnd(0.1, 0.55), attackAnim: 0, hitFlash: 0,
     stagger: 0, healLock: 0, useCooldown: 0, moving: false, vx: 0, vy: 0, moveSpeed: 0,
     walkPhase: rnd(0, Math.PI * 2), footSide: 1, footAccum: 0, bleedAccum: 0, poolTimer: undefined,
-    dustTimer: undefined, buildingAnim: 0, buildSparkTimer: 0, buildingId: null, deadAt: -1,
+    dustTimer: undefined, deadAt: -1,
     lastDamageFrom: null, paletteSeed: rnd(0, 100000), statusText: '', weightHeavy: false, totalBleedCache: 0
   };
 }
@@ -68,12 +63,12 @@ export function initializeSquadsAndUnits() {
   const kai = createUnit({
     id: 'p_kai', faction: 'player', squadId: 'player', nameKey: 'names.kai', role: 'drifter',
     x: startKai.x, y: startKai.y, angle: 0.1, baseSpeed: 108, skill: 0.56, hunger: 77,
-    weapon: 'blade', armor: 'rags', inventory: { food: 1, medkit: 1, scrap: 3, weapons: [], armors: [] }
+    weapon: 'blade', armor: 'rags', inventory: { food: 1, medkit: 1, scrap: 3, cloth: 2, parts: 0, weapons: [], armors: [] }
   });
   const nira = createUnit({
     id: 'p_nira', faction: 'player', squadId: 'player', nameKey: 'names.nira', role: 'drifter',
     x: startNira.x, y: startNira.y, angle: -0.2, baseSpeed: 110, skill: 0.52, hunger: 68,
-    weapon: 'pipe', armor: 'rags', inventory: { food: 2, medkit: 1, scrap: 2, weapons: [], armors: [] }
+    weapon: 'pipe', armor: 'rags', inventory: { food: 2, medkit: 1, scrap: 2, cloth: 1, parts: 1, weapons: [], armors: [] }
   });
   S.units.push(kai, nira);
   S.squads.player = { id: 'player', faction: 'player', memberIds: [kai.id, nira.id] };
@@ -181,7 +176,12 @@ export function initializeSquadsAndUnits() {
         faction: 'bandits', squadId: squad.id, nameKey: BANDIT_NAME_KEYS[nameCursor % BANDIT_NAME_KEYS.length], role: member.role,
         x: x, y: y, angle: angle + Math.PI, baseSpeed: stats.speed, skill: stats.skill, hunger: 60 + (nameCursor % 4) * 9,
         weapon: member.weapon, armor: member.armor,
-        inventory: { food: member.invent[0], medkit: member.invent[1], scrap: member.invent[2], weapons: [], armors: [] }
+        inventory: {
+          food: member.invent[0], medkit: member.invent[1], scrap: member.invent[2],
+          cloth: member.role === 'leader' ? 2 : (nameCursor % 3 === 0 ? 1 : 0),
+          parts: member.role === 'brute' || member.role === 'leader' ? 1 : 0,
+          weapons: [], armors: []
+        }
       });
       unit.ai = { patrolIndex: index % definition.patrol.length, think: rnd(0, 0.35), wait: rnd(0, 1.5), targetId: null, lastSeenX: x, lastSeenY: y, healCooldown: 0 };
       S.units.push(unit);
@@ -219,8 +219,6 @@ export function issueMoveOrder(ids, x, y) {
   const slots = formationSlots(list, clamp(x, 24, WORLD.w - 24), clamp(y, 24, WORLD.h - 24));
   slots.forEach(function giveMove(slot) {
     const unit = slot.unit;
-    detachBuilderForOrder(unit);
-    stopShelter(unit);
     unit.order = { type: 'move', x: slot.x, y: slot.y, moveId: moveId };
     unit.attackId = null;
     if (unit.id === S.activeLooterId) closeLoot();
@@ -233,8 +231,6 @@ export function issueAttackOrder(ids, target) {
   const list = selectedActive(ids);
   if (!list.length) return false;
   list.forEach(function giveAttack(unit) {
-    detachBuilderForOrder(unit);
-    stopShelter(unit);
     unit.order = { type: 'attack', targetId: target.id };
     unit.attackId = null;
     if (unit.id === S.activeLooterId) closeLoot();
@@ -254,8 +250,6 @@ export function issueLootOrder(ids, source) {
   });
   if (!best) { showToast('toast.lootEmpty', { name: t(source.nameKey || 'containers.scrap') }, 'danger'); return false; }
   if (source.kind === 'unit' && source.carriedById === best.id) { openLoot({ kind: 'unit', id: source.id }, best); return true; }
-  detachBuilderForOrder(best);
-  stopShelter(best);
   best.order = { type: 'loot', targetKind: source.kind, targetId: source.id };
   best.attackId = null;
   if (best.id !== S.activeLooterId) closeLoot();
@@ -272,26 +266,10 @@ export function issueRescueOrder(ids, patient) {
     if (score < bestScore) { best = unit; bestScore = score; }
   });
   if (!best) return false;
-  detachBuilderForOrder(best);
-  stopShelter(best);
   best.order = { type: 'rescue', targetId: patient.id };
   best.attackId = null;
   if (best.id === S.activeLooterId) closeLoot();
   return true;
-}
-
-export function issueShelterOrder(ids, shack) {
-  if (!shack || !shack.built) return false;
-  const list = selectedActive(ids);
-  list.forEach(function sendShelter(unit) {
-    if (unit.sheltering && unit.shelterId === shack.id) return;
-    detachBuilderForOrder(unit);
-    stopShelter(unit);
-    unit.order = { type: 'shelter', targetId: shack.id };
-    unit.attackId = null;
-    if (unit.id === S.activeLooterId) closeLoot();
-  });
-  return list.length > 0;
 }
 
 export function resolveObstacleCollisions(unit) {
@@ -398,10 +376,6 @@ export function moveToward(unit, targetX, targetY, dt, speedMult, stopDistance) 
   return dist <= stop + step;
 }
 
-export function getShelterSlot(shack, unit) {
-  return { x: shack.x + (unit.id === 'p_kai' ? -15 : 15), y: shack.y + 7 };
-}
-
 function updateMoveOrder(unit, dt) {
   const order = unit.order;
   if (moveToward(unit, order.x, order.y, dt, 1, 6)) {
@@ -411,7 +385,7 @@ function updateMoveOrder(unit, dt) {
 
 function updateAttackOrder(unit, dt) {
   const target = findUnit(unit.order.targetId);
-  if (!target || target.state !== 'active' || target.sheltering) { unit.order = null; return; }
+  if (!target || target.state !== 'active') { unit.order = null; return; }
   const profile = getAttackProfile(unit);
   const reach = profile.reach + target.radius + 4;
   const dist = distance(unit.x, unit.y, target.x, target.y);
@@ -458,50 +432,6 @@ function updateRescueOrder(unit, dt) {
   } else moveToward(unit, patient.x, patient.y, dt, 1.04, 42);
 }
 
-function updateShelterOrder(unit, dt) {
-  const shack = findShack(unit.order.targetId);
-  if (!shack || !shack.built) { unit.order = null; return; }
-  const slot = getShelterSlot(shack, unit);
-  const dist = distance(unit.x, unit.y, slot.x, slot.y);
-  if (dist <= 9) {
-    unit.x = slot.x; unit.y = slot.y; unit.moving = false; unit.moveSpeed = 0;
-    unit.sheltering = true; unit.shelterId = shack.id; unit.order = null;
-    spawnDustPuff(unit.x, unit.y, 3);
-    addFloater(unit.x, unit.y - 28, 'float.shelter', null, '#c5ad75', 9);
-    pushLog('log.sheltered', { name: t(unit.nameKey) }, 'good');
-  } else moveToward(unit, slot.x, slot.y, dt, 1, 8);
-}
-
-function updateBuildOrder(unit, dt) {
-  const shack = findShack(unit.order.targetId);
-  if (!shack || shack.built) { unit.order = null; unit.buildingId = null; return; }
-  if (shack.builderId !== unit.id) { unit.order = null; unit.buildingId = null; return; }
-  const work = getShackWorkPoint(shack, unit);
-  const dist = distance(unit.x, unit.y, work.x, work.y);
-  if (dist > 26) {
-    moveToward(unit, work.x, work.y, dt, 1.03, 24);
-    unit.buildingAnim = 0;
-    return;
-  }
-  unit.moving = false; unit.moveSpeed = 0; unit.vx = 0; unit.vy = 0;
-  unit.angle = turnToward(unit.angle, Math.atan2(shack.y - unit.y, shack.x - unit.x), clamp(dt * 11, 0, 1));
-  unit.buildingAnim += dt * 9.5;
-  shack.progress = Math.min(1, shack.progress + dt / 21);
-  shack.sparkTimer -= dt;
-  if (shack.sparkTimer <= 0) {
-    shack.sparkTimer = rnd(0.13, 0.25);
-    if (rnd() < 0.28) spawnDustPuff(shack.x - 12, shack.y + rnd(-28, 28), 2, 'rgba(140, 105, 67, 0.15)');
-    spawnSparks(shack.x - 35 + rnd(-8, 8), shack.y + rnd(-18, 18), 3);
-  }
-  const stage = shack.progress >= 2 / 3 ? 3 : shack.progress >= 1 / 3 ? 2 : 1;
-  if (stage > shack.announcedStage) {
-    shack.announcedStage = stage;
-    if (stage === 2) pushLog('log.buildStage2', null, 'normal');
-    if (stage === 3) pushLog('log.buildStage3', { percent: Math.round(shack.progress * 100) }, 'normal');
-  }
-  if (shack.progress >= 1) completeShack(shack);
-}
-
 function updatePlayerOrder(unit, dt) {
   if (!unit.order) { unit.moving = false; unit.moveSpeed = 0; return; }
   switch (unit.order.type) {
@@ -509,8 +439,6 @@ function updatePlayerOrder(unit, dt) {
     case 'attack': updateAttackOrder(unit, dt); break;
     case 'loot': updateLootOrder(unit, dt); break;
     case 'rescue': updateRescueOrder(unit, dt); break;
-    case 'shelter': updateShelterOrder(unit, dt); break;
-    case 'build': updateBuildOrder(unit, dt); break;
     default: unit.order = null; break;
   }
 }
@@ -590,36 +518,30 @@ function updateBanditAI(unit, dt) {
 function updateBleedingAndNeeds(unit, dt) {
   if (unit.state === 'dead') return;
   const active = unit.state === 'active';
-  const hungerRate = unit.sheltering ? 0.024 : active ? (unit.moving ? 0.05 : 0.036) : 0.016;
+  const hungerRate = active ? (unit.moving ? 0.05 : 0.036) : 0.016;
   unit.hunger = Math.max(0, unit.hunger - hungerRate * dt);
   if (active && unit.hunger < 27 && unit.inventory.food > 0) eatFood(unit, true);
   if (unit.hunger <= 0) unit.blood = Math.max(0, unit.blood - 0.14 * dt);
 
-  if (active && unit.sheltering) {
-    const shack = findShack(unit.shelterId);
-    if (!shack || !shack.built) stopShelter(unit);
-    else {
-      unit.blood = Math.min(100, unit.blood + 2.3 * dt);
-      PARTS.forEach(function healPart(part) {
-        const info = unit.parts[part];
-        if (info.severed) return;
-        info.hp = Math.min(info.max, info.hp + (part === 'torso' ? 0.72 : part === 'head' ? 0.86 : 1.06) * dt);
-        info.bleed = Math.max(0, info.bleed - 1.45 * dt);
-        if (info.fractured) {
-          info.fractureTimer -= dt;
-          if (info.fractureTimer <= 0 && info.hp > 0) {
-            info.fractured = false; info.fractureTimer = 0;
-            addFloater(unit.x, unit.y - 27, 'float.healedPart', null, '#c9b477', 10);
-            if (unit.faction === 'player') pushLog('log.fractureHealed', { name: t(unit.nameKey), part: t(PART_INFO[part].labelKey).toLowerCase() }, 'good');
-          }
+  if (active) {
+    PARTS.forEach(function slowHeal(part) {
+      const info = unit.parts[part];
+      if (info.severed) return;
+      if (info.hp > 0 && info.hp < info.max) info.hp = Math.min(info.max, info.hp + 0.035 * dt);
+      if (info.fractured) {
+        info.fractureTimer -= dt * 0.12;
+        if (info.fractureTimer <= 0 && info.hp > 0) {
+          info.fractured = false; info.fractureTimer = 0;
+          addFloater(unit.x, unit.y - 27, 'float.healedPart', null, '#c9b477', 10);
+          if (unit.faction === 'player') pushLog('log.fractureHealed', { name: t(unit.nameKey), part: t(PART_INFO[part].labelKey).toLowerCase() }, 'good');
         }
-      });
-    }
+      }
+    });
   }
 
   const totalBleed = getTotalBleed(unit);
   unit.totalBleedCache = totalBleed;
-  if (totalBleed > 0 && !unit.sheltering) {
+  if (totalBleed > 0) {
     unit.blood = Math.max(0, unit.blood - totalBleed * dt);
     unit.poolTimer = (unit.poolTimer === undefined ? rnd(0.2, 0.9) : unit.poolTimer) - dt;
     if (unit.moving) {
@@ -648,10 +570,10 @@ function updateBleedingAndNeeds(unit, dt) {
 function separateUnits() {
   for (let i = 0; i < S.units.length; i += 1) {
     const a = S.units[i];
-    if (a.state !== 'active' || a.sheltering) continue;
+    if (a.state !== 'active') continue;
     for (let j = i + 1; j < S.units.length; j += 1) {
       const b = S.units[j];
-      if (b.state !== 'active' || b.sheltering) continue;
+      if (b.state !== 'active') continue;
       const dx = b.x - a.x;
       const dy = b.y - a.y;
       const minDist = a.radius + b.radius - 1;
@@ -666,7 +588,7 @@ function separateUnits() {
     }
   }
   S.units.forEach(function fixCollision(unit) {
-    if (unit.state === 'active' && !unit.sheltering) resolveObstacleCollisions(unit);
+    if (unit.state === 'active') resolveObstacleCollisions(unit);
   });
 }
 
@@ -686,7 +608,6 @@ function updateCarriedPositions() {
 export function stepSimulation(dt) {
   if (S.paused || S.gameEnded) return;
   S.simTime += dt;
-  ensureBuilders();
   S.units.forEach(function updateUnit(unit) {
     unit.attackCd = Math.max(0, unit.attackCd - dt);
     unit.attackAnim = Math.max(0, unit.attackAnim - dt * 3.9);
@@ -695,10 +616,10 @@ export function stepSimulation(dt) {
     unit.useCooldown = Math.max(0, unit.useCooldown - dt);
     unit.healLock = Math.max(0, unit.healLock - dt);
     if (unit.state !== 'active') {
-      unit.moving = false; unit.moveSpeed = 0; unit.vx = 0; unit.vy = 0; unit.buildingAnim = 0;
+      unit.moving = false; unit.moveSpeed = 0; unit.vx = 0; unit.vy = 0;
     }
     updateBleedingAndNeeds(unit, dt);
-    if (unit.state === 'active' && !unit.sheltering) {
+    if (unit.state === 'active') {
       if (unit.faction === 'player') updatePlayerOrder(unit, dt);
       else updateBanditAI(unit, dt);
     }
@@ -706,6 +627,5 @@ export function stepSimulation(dt) {
   separateUnits();
   updateCarriedPositions();
   updateEffects(dt);
-  ensureBuilders();
 }
 

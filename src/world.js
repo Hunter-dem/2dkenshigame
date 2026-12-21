@@ -233,11 +233,11 @@ export function initializeObstacles() {
 export function initializeContainers() {
   S.containers.length = 0;
 
-  // Стартовые завалы: их по-прежнему достаточно для первой хибары.
-  addContainerSafe({ id: 'c_start_a', nameKey: 'containers.scrap', x: 1036 * LEGACY, y: 1248 * LEGACY, r: 29, loot: inventory(1, 0, 6, ['pipe'], []) });
-  addContainerSafe({ id: 'c_start_b', nameKey: 'containers.crate', x: 968 * LEGACY, y: 1392 * LEGACY, r: 27, loot: inventory(0, 1, 7, [], ['rags']) });
-  addContainerSafe({ id: 'c_start_c', nameKey: 'containers.wreckage', x: 1284 * LEGACY, y: 1154 * LEGACY, r: 32, loot: inventory(0, 0, 6, ['crowbar'], []) });
-  addContainerSafe({ id: 'c_start_d', nameKey: 'containers.bones', x: 1328 * LEGACY, y: 1580 * LEGACY, r: 27, loot: inventory(1, 1, 4, [], []) });
+  // Стартовые завалы дают материал для первых полевых рецептов.
+  addContainerSafe({ id: 'c_start_a', nameKey: 'containers.scrap', x: 1036 * LEGACY, y: 1248 * LEGACY, r: 29, loot: inventory(1, 0, 6, ['pipe'], [], 3, 1) });
+  addContainerSafe({ id: 'c_start_b', nameKey: 'containers.crate', x: 968 * LEGACY, y: 1392 * LEGACY, r: 27, loot: inventory(0, 1, 7, [], ['rags'], 4, 1) });
+  addContainerSafe({ id: 'c_start_c', nameKey: 'containers.wreckage', x: 1284 * LEGACY, y: 1154 * LEGACY, r: 32, loot: inventory(0, 0, 6, ['crowbar'], [], 2, 2) });
+  addContainerSafe({ id: 'c_start_d', nameKey: 'containers.bones', x: 1328 * LEGACY, y: 1580 * LEGACY, r: 27, loot: inventory(1, 1, 4, [], [], 3, 1) });
 
   const legacyNames = ['containers.heap', 'containers.crate', 'containers.caravan', 'containers.scrap', 'containers.box'];
   const legacySpots = [
@@ -252,7 +252,8 @@ export function initializeContainers() {
       rnd() < 0.2 ? 1 : 0,
       randInt(4, 9),
       index % 5 === 2 ? [pick(['pipe', 'club', 'crowbar'])] : [],
-      index % 7 === 3 ? [pick(['rags', 'hide'])] : []
+      index % 7 === 3 ? [pick(['rags', 'hide'])] : [],
+      randInt(1, 3), rnd() < 0.55 ? randInt(1, 2) : 0
     );
     addContainerSafe({ nameKey: legacyNames[index % legacyNames.length], x: spot[0] * LEGACY + rnd(-22, 22), y: spot[1] * LEGACY + rnd(-22, 22), r: rnd(25, 34), loot: loot });
   });
@@ -280,7 +281,8 @@ export function initializeContainers() {
         rich ? 1 : rnd() < 0.28 ? 1 : 0,
         rich ? randInt(7, 12) : randInt(4, 9),
         rich && index % 3 === 0 ? [pick(['pipe', 'club', 'crowbar', 'blade'])] : [],
-        rich && index % 4 === 1 ? [pick(['rags', 'hide'])] : []
+        rich && index % 4 === 1 ? [pick(['rags', 'hide'])] : [],
+        rich ? randInt(3, 6) : randInt(0, 2), rich ? randInt(2, 4) : rnd() < 0.4 ? 1 : 0
       )
     });
   });
@@ -634,19 +636,3 @@ export function replayDecals(list) {
   });
   S.decalReplay = false;
 }
-
-export function canPlaceShack(x, y) {
-  if (S.shacks.length > 0) return false;
-  if (x < 112 || y < 105 || x > WORLD.w - 112 || y > WORLD.h - 105) return false;
-  for (let i = 0; i < S.obstacles.length; i += 1) {
-    if (distance(x, y, S.obstacles[i].x, S.obstacles[i].y) < S.obstacles[i].col + 74) return false;
-  }
-  for (let i = 0; i < S.containers.length; i += 1) {
-    if (distance(x, y, S.containers[i].x, S.containers[i].y) < S.containers[i].r + 58) return false;
-  }
-  for (let i = 0; i < S.units.length; i += 1) {
-    if (S.units[i].state === 'active' && distance(x, y, S.units[i].x, S.units[i].y) < 48) return false;
-  }
-  return true;
-}
-

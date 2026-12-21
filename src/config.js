@@ -10,7 +10,6 @@ export const WORLD = Object.freeze({
 
 export const FIXED_DT = 1 / 60;
 export const MAX_STEP_COUNT = 8;
-export const SHACK_COST = 18;
 export const BASE_CARRY_LIMIT = 24;
 export const COMA_DURATION = 85;
 export const ZOOM_MIN = 0.55;
@@ -47,7 +46,9 @@ export const PART_INFO = Object.freeze({
 export const ITEM_INFO = Object.freeze({
   food: { weight: 0.55, nameKey: 'item.food', noteKey: 'loot.noteFood' },
   medkit: { weight: 0.8, nameKey: 'item.medkit', noteKey: 'loot.noteMedkit' },
-  scrap: { weight: 0.9, nameKey: 'item.scrap', noteKey: 'loot.noteScrap' }
+  scrap: { weight: 0.9, nameKey: 'item.scrap', noteKey: 'loot.noteScrap' },
+  cloth: { weight: 0.2, nameKey: 'item.cloth', noteKey: 'loot.noteCloth' },
+  parts: { weight: 0.6, nameKey: 'item.parts', noteKey: 'loot.noteParts' }
 });
 
 export const WEAPONS = Object.freeze({

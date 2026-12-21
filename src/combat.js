@@ -7,7 +7,6 @@ import { pushLog, showToast, addFloater, spawnBloodBurst, spawnSparks, spawnDust
 import { getCarryWeight, dropCarriedCorpse, closeLoot } from './items.js';
 import { getTotalBleed, isArmUsable, getUsableLegs, getUsableArms, isPartUsable, getAttackProfile, isTargetable } from './body.js';
 import { alertSquad, handleBanditCasualty, checkSquadCollapse } from './squads.js';
-import { interruptBuilder } from './construction.js';
 import { addContainer, stainBlood } from './world.js';
 
 function unitName(unit) {
@@ -86,7 +85,6 @@ export function severLimb(unit, part, source, reason) {
   if (part === 'rarm') dropEquippedWeapon(unit, 'reason.rightArmSevered');
   if (unit.carriedCorpseId) dropCarriedCorpse(unit);
   if (!getUsableLegs(unit)) addFloater(unit.x, unit.y + 18, 'float.noLegs', null, '#c88770', 10);
-  if (unit.buildingId) interruptBuilder(unit);
 }
 
 export function fractureLimb(unit, part) {
@@ -101,7 +99,6 @@ export function fractureLimb(unit, part) {
     pushLog('log.fracture', { name: unitName(unit), part: partName(part).toLowerCase() }, 'danger');
   }
   if (part === 'rarm') dropEquippedWeapon(unit, 'reason.rightArmFractured');
-  if (unit.buildingId) interruptBuilder(unit);
 }
 
 export function sendToComa(unit, causeKey, source, causeVars) {
@@ -111,12 +108,10 @@ export function sendToComa(unit, causeKey, source, causeVars) {
   unit.comaTimer = COMA_DURATION;
   unit.order = null;
   unit.attackId = null;
-  unit.sheltering = false;
   unit.moving = false;
   unit.vx = 0;
   unit.vy = 0;
   if (unit.carriedCorpseId) dropCarriedCorpse(unit);
-  if (unit.buildingId) interruptBuilder(unit);
   if (unit.ai) {
     unit.ai.targetId = null;
     unit.ai.wait = 8;
@@ -139,13 +134,10 @@ export function killUnit(unit, causeKey, source, details) {
   unit.comaTimer = 0;
   unit.order = null;
   unit.attackId = null;
-  unit.sheltering = false;
-  unit.shelterId = null;
   unit.moving = false;
   unit.vx = 0;
   unit.vy = 0;
   if (unit.carriedCorpseId) dropCarriedCorpse(unit);
-  if (unit.buildingId) interruptBuilder(unit);
   PARTS.forEach(function stopBleed(part) { unit.parts[part].bleed = 0; });
   if (unit.ai) unit.ai.targetId = null;
   stainBlood(unit.x, unit.y, 48, { alpha: 0.76 });
@@ -219,8 +211,8 @@ export function applyDamage(target, part, rawDamage, source, weapon, meta) {
 
   if (target.state === 'active' && target.blood <= 0) sendToComa(target, 'cause.bloodLoss', source);
 
-  if (source && source.state === 'active' && target.faction === 'player' && target.state === 'active' && !target.sheltering) {
-    if (!target.order && !target.buildingId) {
+  if (source && source.state === 'active' && target.faction === 'player' && target.state === 'active') {
+    if (!target.order) {
       target.order = { type: 'attack', targetId: source.id };
       if (target.id === S.activeLooterId) closeLoot();
     }
@@ -279,11 +271,15 @@ export function useMedkit(user, target, quiet) {
   PARTS.forEach(function treatPart(part) {
     const info = target.parts[part];
     info.bleed = 0;
-    if (!info.severed && info.hp < info.max) {
+    if (!info.severed && (info.hp < info.max || info.fractured)) {
       info.hp = Math.min(info.max, Math.max(info.hp, 0) + info.max * 0.17);
       if (info.fractured) {
         info.hp = Math.min(info.max, info.hp + 4);
-        info.fractureTimer = Math.max(8, info.fractureTimer - 9);
+        info.fractureTimer = Math.max(0, info.fractureTimer - 12);
+        if (info.fractureTimer <= 0 && info.hp > 0) {
+          info.fractured = false;
+          addFloater(target.x, target.y - 34, 'float.healedPart', null, '#c9b477', 11);
+        }
       }
     }
   });

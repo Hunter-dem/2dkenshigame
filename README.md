@@ -26,12 +26,12 @@ python -m http.server 8080 --bind 127.0.0.1
 - `src/config.js`, `src/i18n.js`, `src/i18n-pl.js`, `src/state.js` — баланс, словари RU/EN/PL и общее состояние
 - `src/world.js`, `src/renderer.js` — увеличенный мир, culling, процедурная графика и превью меню
 - `src/entities.js`, `src/body.js`, `src/combat.js` — отряды, ИИ, приказы, шесть зон тела и ранения
-- `src/items.js`, `src/construction.js`, `src/squads.js` — лут, вес, переноска, хибара и тревога отрядов
-- `src/ui.js`, `src/input.js`, `src/save.js`, `src/fx.js`, `src/utils.js` — HUD, управление, сохранения и эффекты
-- `styles/base.css`, `styles/hud.css`, `styles/menu.css`, `styles/themes.css` — базовые стили, HUD, меню и три темы
+- `src/items.js`, `src/crafting.js`, `src/squads.js` — лут, вес, переноска, полевой крафт и тревога отрядов
+- `src/ui.js`, `src/input.js`, `src/save.js`, `src/fx.js`, `src/utils.js` — HUD, инвентарь, управление, сохранения и эффекты
+- `styles/base.css`, `styles/hud.css`, `styles/inventory.css`, `styles/menu.css`, `styles/themes.css` — базовые стили, HUD, сумка, меню и три темы
 - `assets/menu-preview.png` — художественное превью главного меню
 
 ## Управление
 
-ЛКМ выбирает бойца или тянет рамку. ПКМ отдаёт приказ идти, атаковать, обыскать или укрыться. Пробел ставит паузу. `WASD` двигает камеру, колесо меняет масштаб, `Esc` открывает настройки. Горячие клавиши команд: `B`, `Q`, `R`, `G`, `C`.
+ЛКМ выбирает бойца или тянет рамку. ПКМ отдаёт приказ идти, атаковать или обыскать. Пробел ставит паузу. `WASD` двигает камеру, колесо меняет масштаб, `I` открывает сумку и полевой крафт, `Esc` закрывает окно или открывает настройки. Быстрые действия: `Q` аптечка, `R` еда, `G` забрать лут, `C` тело.
 

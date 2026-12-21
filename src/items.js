@@ -11,6 +11,8 @@ export function getCorpseWeight(unit) {
   weight += inv.food * ITEM_INFO.food.weight;
   weight += inv.medkit * ITEM_INFO.medkit.weight;
   weight += inv.scrap * ITEM_INFO.scrap.weight;
+  weight += (inv.cloth || 0) * ITEM_INFO.cloth.weight;
+  weight += (inv.parts || 0) * ITEM_INFO.parts.weight;
   inv.weapons.forEach(function addWeapon(weaponId) {
     weight += (WEAPONS[weaponId] || WEAPONS.fists).weight;
   });
@@ -28,6 +30,8 @@ export function getCarryWeight(unit) {
   weight += inv.food * ITEM_INFO.food.weight;
   weight += inv.medkit * ITEM_INFO.medkit.weight;
   weight += inv.scrap * ITEM_INFO.scrap.weight;
+  weight += (inv.cloth || 0) * ITEM_INFO.cloth.weight;
+  weight += (inv.parts || 0) * ITEM_INFO.parts.weight;
   inv.weapons.forEach(function addWeapon(weaponId) {
     weight += (WEAPONS[weaponId] || WEAPONS.fists).weight;
   });
@@ -92,8 +96,6 @@ export function toggleCarryCorpse(unit, corpse) {
   corpse.x = unit.x - Math.cos(unit.angle) * 15;
   corpse.y = unit.y - Math.sin(unit.angle) * 15;
   corpse.angle = unit.angle;
-  unit.sheltering = false;
-  unit.shelterId = null;
   if (S.activeLoot && S.activeLoot.kind === 'unit' && S.activeLoot.id === corpse.id && S.activeLooterId !== unit.id) closeLoot();
   addFloater(unit.x, unit.y - 28, 'float.bodyStowed', { weight: Math.round(getCorpseWeight(corpse)) }, '#c29a62', 10);
   pushLog('log.carry', { name: t(unit.nameKey), corpse: t(corpse.nameKey) });
@@ -105,7 +107,7 @@ export function getLootEntries(source) {
   if (!source) return result;
   const bag = source.kind === 'unit' ? source.inventory : source.loot;
   if (!bag) return result;
-  ['scrap', 'medkit', 'food'].forEach(function addItem(item) {
+  ['scrap', 'cloth', 'parts', 'medkit', 'food'].forEach(function addItem(item) {
     if (bag[item] > 0) {
       const info = ITEM_INFO[item];
       result.push({
@@ -209,7 +211,7 @@ export function takeLootEntry(source, taker, key, quiet) {
     const item = partsKey[1];
     if (!bag[item] || bag[item] <= 0) return false;
     bag[item] -= 1;
-    taker.inventory[item] += 1;
+    taker.inventory[item] = (taker.inventory[item] || 0) + 1;
     takenLabel = t(ITEM_INFO[item].nameKey);
   } else if (partsKey[0] === 'weapon') {
     let weaponId = null;

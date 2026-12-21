@@ -9,6 +9,7 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2317130f'/%3E%3Cpath d='M7 24 25 7M8 8l16 16' stroke='%23c09a5d' stroke-width='2'/%3E%3Ccircle cx='16' cy='16' r='11' fill='none' stroke='%238b482e' stroke-width='2'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="styles/base.css">
   <link rel="stylesheet" href="styles/hud.css">
+  <link rel="stylesheet" href="styles/inventory.css">
   <link rel="stylesheet" href="styles/menu.css">
   <link rel="stylesheet" href="styles/themes.css">
 </head>
@@ -51,6 +52,7 @@
             <span id="clockText" class="clock">00:00</span>
             <button id="pauseBtn" class="icon-btn" type="button" aria-label="Пауза">II</button>
             <button id="speedBtn" class="icon-btn text-btn" type="button" aria-label="Скорость времени">1×</button>
+            <button id="inventoryBtn" class="icon-btn" type="button" aria-label="Сумка и крафт" data-i18n-aria="hud.inventoryAria">▣</button>
             <button id="settingsBtn" class="icon-btn" type="button" aria-label="Настройки">⚙</button>
             <button id="helpBtn" class="icon-btn" type="button" aria-label="Правила">?</button>
           </div>
@@ -67,26 +69,10 @@
       <div id="eventLog" class="event-log" aria-live="polite" aria-label="Журнал событий"></div>
       <section id="squadDock" class="squad-dock" aria-label="Отряд"></section>
 
-      <nav id="commandBar" class="command-bar panel" aria-label="Команды отряду">
-        <div class="command-buttons">
-          <button id="btnBuild" class="cmd-btn" type="button" data-action="build"><kbd>B</kbd><span data-command-label>Хибара</span><small id="buildCost">18 лома</small></button>
-          <button id="btnMed" class="cmd-btn" type="button" data-action="medkit"><kbd>Q</kbd><span data-command-label>Аптечка</span><small data-i18n="cmd.med">Аптечка</small></button>
-          <button id="btnEat" class="cmd-btn" type="button" data-action="eat"><kbd>R</kbd><span data-command-label>Еда</span><small data-i18n="cmd.eat">Еда</small></button>
-          <button id="btnLootAll" class="cmd-btn" type="button" data-action="lootAll"><kbd>G</kbd><span data-command-label>Забрать</span><small data-i18n="loot.take">Взять</small></button>
-          <button id="btnCarry" class="cmd-btn" type="button" data-action="carry"><kbd>C</kbd><span data-command-label>Тело</span><small data-i18n="cmd.carry">Тело</small></button>
-        </div>
-        <p class="command-hint" data-i18n-html="cmd.hint"></p>
-      </nav>
-
-      <div id="buildBanner" class="build-banner panel" hidden>
-        <strong data-i18n="build.banner">УКАЖИТЕ МЕСТО ДЛЯ ХИБАРЫ</strong>
-        <span data-i18n="build.bannerHint">ЛКМ поставить · ПКМ или Esc отменить</span>
-      </div>
-
       <aside class="panel minimap-panel" aria-label="Мини карта">
         <div class="minimap-head"><span data-i18n="minimap.title">ПУСТОШЬ</span><span id="coordText">X 0000 · Y 0000</span></div>
         <canvas id="minimap" width="452" height="292"></canvas>
-        <div class="minimap-legend"><i class="dot ally"></i><span data-i18n="minimap.legendAlly">отряд</span><i class="dot enemy"></i><span data-i18n="minimap.legendEnemy">бандиты</span><i class="dot structure"></i><span data-i18n="minimap.legendStructure">хибара</span></div>
+        <div class="minimap-legend"><i class="dot ally"></i><span data-i18n="minimap.legendAlly">отряд</span><i class="dot enemy"></i><span data-i18n="minimap.legendEnemy">бандиты</span></div>
       </aside>
 
       <div id="cursorTip" class="cursor-tip" hidden></div>
@@ -101,6 +87,12 @@
       <div id="settingsModal" class="modal-backdrop" hidden>
         <section class="modal panel settings-modal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
           <div id="settingsContent"></div>
+        </section>
+      </div>
+
+      <div id="inventoryModal" class="modal-backdrop" hidden>
+        <section class="modal panel inventory-modal" role="dialog" aria-modal="true" aria-labelledby="inventoryTitle">
+          <div id="inventoryContent"></div>
         </section>
       </div>
 
