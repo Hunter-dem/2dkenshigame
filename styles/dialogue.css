@@ -1,0 +1,293 @@
+/* Мирный разговор с бандой: портрет, реплика и варианты ответа. */
+.dialogue-backdrop {
+  z-index: 105;
+  background: rgba(0, 0, 0, 0.7);
+  backdrop-filter: blur(7px) saturate(0.65);
+}
+
+.dialogue-modal {
+  width: min(820px, 100%);
+  max-height: calc(100vh - 28px);
+  padding: 0;
+  overflow: hidden auto;
+  border-color: var(--line-strong);
+  background:
+    radial-gradient(circle at 10% 20%, rgba(216, 225, 220, 0.06), transparent 34%),
+    linear-gradient(145deg, #111414, #070909 58%, #040505);
+}
+
+#dialogueContent {
+  padding: 27px 28px 19px;
+}
+
+.dialogue-layout {
+  display: grid;
+  grid-template-columns: 154px minmax(0, 1fr);
+  align-items: start;
+  gap: 24px;
+}
+
+.dialogue-portrait {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+}
+
+.dialogue-portrait-frame {
+  display: grid;
+  width: 148px;
+  height: 166px;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  background:
+    radial-gradient(circle at 50% 44%, rgba(212, 221, 216, 0.15), transparent 56%),
+    repeating-linear-gradient(0deg, rgba(226, 233, 228, 0.025) 0 1px, transparent 1px 4px),
+    #080b0b;
+  box-shadow: inset 0 0 36px rgba(0, 0, 0, 0.8);
+}
+
+.dialogue-portrait-frame img {
+  width: 148px;
+  height: 148px;
+  object-fit: contain;
+  filter: drop-shadow(0 8px 11px rgba(0, 0, 0, 0.84));
+  transform: rotate(-90deg) scale(1.22);
+}
+
+.dialogue-portrait > span {
+  padding: 5px 9px;
+  border-top: 1px solid var(--line-strong);
+  border-bottom: 1px solid var(--line);
+  color: var(--ash);
+  font-family: var(--condensed);
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.dialogue-body {
+  min-width: 0;
+}
+
+.dialogue-speaker {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.dialogue-speaker h2 {
+  margin: 0;
+  color: var(--bone);
+  font-family: var(--condensed);
+  font-size: clamp(29px, 3vw, 40px);
+  font-weight: 900;
+  line-height: 0.95;
+  letter-spacing: 0.045em;
+  text-transform: uppercase;
+}
+
+.dialogue-speaker span {
+  flex: 0 0 auto;
+  color: var(--dim);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-align: right;
+  text-transform: uppercase;
+}
+
+.dialogue-text {
+  position: relative;
+  margin: 18px 0 16px;
+  padding: 15px 17px 15px 20px;
+  border-left: 2px solid var(--bone);
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.055), rgba(0, 0, 0, 0.25));
+  color: #e0e2dc;
+  font-family: var(--mono);
+  font-size: 16px;
+  line-height: 1.58;
+}
+
+.dialogue-text.is-good {
+  border-left-color: #b9c6b5;
+  background: linear-gradient(90deg, rgba(186, 202, 182, 0.085), rgba(0, 0, 0, 0.26));
+}
+
+.dialogue-text.is-danger {
+  border-left-color: var(--blood);
+  background: linear-gradient(90deg, rgba(158, 64, 56, 0.12), rgba(0, 0, 0, 0.28));
+  color: #edc0b7;
+}
+
+.dialogue-choices {
+  display: grid;
+  gap: 7px;
+}
+
+.dialogue-choice {
+  display: grid;
+  width: 100%;
+  min-height: 57px;
+  grid-template-columns: 32px minmax(0, 1fr) 22px;
+  align-items: center;
+  gap: 11px;
+  padding: 8px 12px 8px 10px;
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--line-strong);
+  background: linear-gradient(100deg, rgba(255, 255, 255, 0.035), rgba(0, 0, 0, 0.3));
+  color: var(--ash);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 130ms ease, background 130ms ease, transform 130ms ease;
+}
+
+.dialogue-choice:hover:not(:disabled) {
+  border-color: var(--bone);
+  border-left-color: var(--bone);
+  background: linear-gradient(100deg, rgba(226, 233, 228, 0.105), rgba(0, 0, 0, 0.32));
+  transform: translateX(3px);
+}
+
+.dialogue-choice.primary-choice {
+  border-color: var(--line-strong);
+  border-left-color: var(--bone);
+  background: linear-gradient(100deg, #292d2d, #121414);
+}
+
+.dialogue-choice kbd {
+  width: 30px;
+  height: 30px;
+  border-color: var(--line-strong);
+  color: var(--bone);
+  font-size: 13px;
+}
+
+.dialogue-choice span {
+  min-width: 0;
+}
+
+.dialogue-choice b {
+  display: block;
+  color: var(--bone);
+  font-family: var(--condensed);
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  line-height: 1.15;
+  text-transform: uppercase;
+}
+
+.dialogue-choice small {
+  display: block;
+  margin-top: 3px;
+  color: var(--ash);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.dialogue-choice > i {
+  color: var(--ash);
+  font: normal 27px/1 Georgia, serif;
+}
+
+.dialogue-choice:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.dialogue-choice:disabled small {
+  color: #d5a090;
+}
+
+.dialogue-foot {
+  margin: 12px 0 0;
+  color: var(--dim);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+@media (max-width: 680px) {
+  #dialogueContent {
+    padding: 19px 14px 14px;
+  }
+
+  .dialogue-layout {
+    grid-template-columns: 84px minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .dialogue-portrait-frame {
+    width: 82px;
+    height: 98px;
+  }
+
+  .dialogue-portrait-frame img {
+    width: 88px;
+    height: 88px;
+    transform: rotate(-90deg) scale(1.1);
+  }
+
+  .dialogue-portrait > span {
+    padding: 4px 5px;
+    font-size: 11px;
+  }
+
+  .dialogue-body .eyebrow {
+    font-size: 10.5px;
+    letter-spacing: 0.1em;
+  }
+
+  .dialogue-speaker {
+    display: block;
+  }
+
+  .dialogue-speaker h2 {
+    font-size: 26px;
+  }
+
+  .dialogue-speaker span {
+    display: block;
+    margin-top: 5px;
+    font-size: 10.5px;
+    text-align: left;
+  }
+
+  .dialogue-text {
+    grid-column: 1 / -1;
+    margin: 14px 0 12px;
+    padding: 12px 13px;
+    font-size: 14.5px;
+    line-height: 1.5;
+  }
+
+  .dialogue-choices {
+    grid-column: 1 / -1;
+  }
+
+  .dialogue-choice {
+    min-height: 54px;
+    grid-template-columns: 28px minmax(0, 1fr) 17px;
+    gap: 8px;
+    padding: 7px 8px;
+  }
+
+  .dialogue-choice kbd {
+    width: 26px;
+    height: 26px;
+  }
+
+  .dialogue-choice b {
+    font-size: 14.5px;
+  }
+
+  .dialogue-choice small {
+    font-size: 11.5px;
+  }
+
+  .dialogue-foot {
+    grid-column: 1 / -1;
+  }
+}

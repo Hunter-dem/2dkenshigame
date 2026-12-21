@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="styles/base.css">
   <link rel="stylesheet" href="styles/hud.css">
   <link rel="stylesheet" href="styles/inventory.css">
+  <link rel="stylesheet" href="styles/dialogue.css">
   <link rel="stylesheet" href="styles/menu.css">
   <link rel="stylesheet" href="styles/themes.css">
 </head>
@@ -23,6 +24,10 @@
 
   <main id="game" class="in-menu">
     <section id="mainMenu" class="main-menu" aria-label="Главное меню">
+      <video id="menuIntro" class="menu-video" muted loop playsinline preload="auto" poster="assets/menu-intro-poster.jpg" aria-hidden="true">
+        <source src="assets/menu-intro.webm" type="video/webm">
+        <source src="assets/menu-intro.mp4" type="video/mp4">
+      </video>
       <div id="menuRoot"></div>
     </section>
 
@@ -50,6 +55,7 @@
             <span id="clockText" class="clock">00:00</span>
             <button id="pauseBtn" class="icon-btn" type="button" aria-label="Пауза">II</button>
             <button id="speedBtn" class="icon-btn text-btn" type="button" aria-label="Скорость времени">1×</button>
+            <button id="talkBtn" class="icon-btn" type="button" aria-label="Поговорить с ближайшим бандитом" data-i18n-aria="hud.talkAria" disabled>…</button>
             <button id="inventoryBtn" class="icon-btn" type="button" aria-label="Сумка и крафт" data-i18n-aria="hud.inventoryAria">▣</button>
             <button id="settingsBtn" class="icon-btn" type="button" aria-label="Настройки">⚙</button>
             <button id="helpBtn" class="icon-btn" type="button" aria-label="Правила">?</button>
@@ -64,6 +70,11 @@
 
       <aside id="inspector" class="panel inspector" aria-label="Данные бойца"></aside>
       <section id="lootPanel" class="panel loot-panel" hidden aria-label="Обыск"></section>
+      <div id="dialogueModal" class="modal-backdrop dialogue-backdrop" hidden>
+        <section class="modal panel dialogue-modal" role="dialog" aria-modal="true" aria-labelledby="dialogueTitle">
+          <div id="dialogueContent"></div>
+        </section>
+      </div>
       <div id="eventLog" class="event-log" aria-live="polite" aria-label="Журнал событий"></div>
       <section id="squadDock" class="squad-dock" aria-label="Отряд"></section>
 

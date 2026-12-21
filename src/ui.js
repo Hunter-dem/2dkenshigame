@@ -19,12 +19,14 @@ import { RECIPES, canCraft, craftRecipe, getRecipeBlockReason, getRecipeOutputNa
 import { pushLog, showToast } from './fx.js';
 import {
   SKILLS, getHero, ensureProgression, getLevelInfo, getSkillRank,
-  canUpgradeSkill, upgradeSkill, getActiveObjective
+  canUpgradeSkill, upgradeSkill
 } from './progression.js';
+import * as Dialogue from './dialogue.js';
 
 const $ = function id(value) { return document.getElementById(value); };
 
 let menuRoot = null;
+let menuVideo = null;
 let inspector = null;
 let lootPanel = null;
 let eventLog = null;
@@ -36,6 +38,8 @@ let helpModal = null;
 let settingsModal = null;
 let inventoryModal = null;
 let inventoryContent = null;
+let dialogueModal = null;
+let dialogueContent = null;
 let endModal = null;
 let gameLayer = null;
 
@@ -50,6 +54,7 @@ function invalidate() {
   S.ui.resourceVersion = '';
   S.ui.menuVersion = '';
   S.ui.inventoryVersion = '';
+  S.ui.dialogueVersion = '';
   S.ui.renderedLogVersion = -1;
 }
 
@@ -59,6 +64,7 @@ export function invalidateUI() {
 
 export function bindUI() {
   menuRoot = $('menuRoot');
+  menuVideo = $('menuIntro');
   inspector = $('inspector');
   lootPanel = $('lootPanel');
   eventLog = $('eventLog');
@@ -70,6 +76,8 @@ export function bindUI() {
   settingsModal = $('settingsModal');
   inventoryModal = $('inventoryModal');
   inventoryContent = $('inventoryContent');
+  dialogueModal = $('dialogueModal');
+  dialogueContent = $('dialogueContent');
   endModal = $('endModal');
   gameLayer = $('gameLayer');
 
@@ -78,11 +86,8 @@ export function bindUI() {
   $('settingsBtn').addEventListener('click', openSettings);
   $('helpBtn').addEventListener('click', openHelp);
   $('inventoryBtn').addEventListener('click', openInventory);
-  $('restartBtn').addEventListener('click', function () {
-    if (S.ui.endMode === 'story') {
-      S.ui.storyModalPending = false; S.ui.endMode = ''; endModal.hidden = true; S.paused = false; updatePauseUi(); updateUI();
-    } else S.actions.newGame();
-  });
+  $('talkBtn').addEventListener('click', function () { S.actions.talkNearest(); });
+  $('restartBtn').addEventListener('click', function () { S.actions.newGame(); });
   $('endToMenuBtn').addEventListener('click', function () { S.actions.toMenu(); });
   window.addEventListener('keydown', function menuEnter(event) {
     if (S.mode !== 'menu' || (event.code !== 'Enter' && event.code !== 'NumpadEnter') || event.repeat) return;
@@ -201,6 +206,13 @@ export function bindUI() {
     if (action.getAttribute('data-inv-action') === 'drop-body') { dropCarriedCorpse(unit); pushLog('log.bodyDropped', { name: unitName(unit) }); }
     S.ui.inventoryVersion = ''; updateUI();
   });
+
+  dialogueModal.addEventListener('click', function (event) {
+    if (event.target === dialogueModal || (event.target.closest && event.target.closest('[data-dialogue-action="close"]'))) { S.actions.closeDialogue(); return; }
+    const choice = event.target.closest('[data-dialogue-choice]');
+    if (!choice || choice.disabled) return;
+    S.actions.chooseDialogue(choice.getAttribute('data-dialogue-choice'));
+  });
 }
 
 export function applyStaticTranslations() {
@@ -257,6 +269,17 @@ export function renderMenu() {
     '</div>';
 }
 
+function startMenuVideo() {
+  if (!menuVideo || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) return;
+  try {
+    menuVideo.muted = true;
+    const playback = menuVideo.play();
+    if (playback && playback.catch) playback.catch(function ignoreAutoplayBlock() {});
+  } catch (error) {
+    // Если браузер не разрешил автозапуск, остаётся постер и CSS-фон.
+  }
+}
+
 export function showMenu() {
   $('mainMenu').hidden = false;
   $('gameLayer').hidden = true;
@@ -265,9 +288,11 @@ export function showMenu() {
   $('game').classList.add('in-menu');
   S.ui.menuVersion = '';
   renderMenu();
+  startMenuVideo();
 }
 
 export function showGameLayer() {
+  if (menuVideo) menuVideo.pause();
   $('mainMenu').hidden = true;
   $('gameLayer').hidden = false;
   $('game').classList.remove('in-menu');
@@ -283,7 +308,7 @@ export function showGameLayer() {
 }
 
 export function openHelp() {
-  if (S.helpOpen || S.mode !== 'game' || S.settingsOpen || S.inventoryOpen) return;
+  if (S.helpOpen || S.mode !== 'game' || S.settingsOpen || S.inventoryOpen || S.dialogue) return;
   S.helpOpen = true; S.helpWasPaused = S.paused; S.paused = true;
   $('helpContent').innerHTML =
     '<p class="eyebrow">' + escapeHtml(t('help.eyebrow')) + '</p><h2 id="helpTitle">' + escapeHtml(t('help.title')) + '</h2><div class="help-grid">' +
@@ -312,7 +337,7 @@ function renderSettingsContent() {
 }
 
 export function openSettings() {
-  if (S.settingsOpen || S.inventoryOpen || S.mode !== 'game' || S.gameEnded) return;
+  if (S.settingsOpen || S.inventoryOpen || S.mode !== 'game' || S.gameEnded || S.dialogue) return;
   S.settingsOpen = true; S.settingsWasPaused = S.paused; S.paused = true; renderSettingsContent(); $('settingsModal').hidden = false; updatePauseUi();
 }
 
@@ -349,7 +374,7 @@ export function handleCommand(action) {
 export function updatePauseUi() {
   if (!$('pauseBtn')) return;
   $('pauseBtn').textContent = S.paused ? '▶' : 'II'; $('pauseBtn').classList.toggle('active', S.paused);
-  pauseBanner.hidden = !S.paused || S.helpOpen || S.settingsOpen || S.inventoryOpen || S.gameEnded || S.mode !== 'game';
+  pauseBanner.hidden = !S.paused || S.helpOpen || S.settingsOpen || S.inventoryOpen || !!S.dialogue || S.gameEnded || S.mode !== 'game';
   if (!$('pauseBannerTitle')) return;
   $('pauseBannerTitle').textContent = t('hud.pauseTitle'); $('pauseBannerHint').textContent = t('hud.pauseHint');
 }
@@ -362,7 +387,7 @@ function getInventoryUnit() {
 }
 
 export function openInventory() {
-  if (S.inventoryOpen || S.mode !== 'game' || S.helpOpen || S.settingsOpen || S.gameEnded) return;
+  if (S.inventoryOpen || S.mode !== 'game' || S.helpOpen || S.settingsOpen || S.gameEnded || S.dialogue) return;
   S.inventoryOpen = true;
   S.inventoryWasPaused = S.paused;
   S.paused = true;
@@ -466,6 +491,44 @@ function updateInventoryUi() {
     '<footer class="inventory-foot"><span>' + escapeHtml(t('inv.footHint')) + '</span></footer>';
 }
 
+function banditPortraitSource(unit) {
+  const armor = ['rags', 'hide', 'scrap'].includes(unit.armor) ? unit.armor : 'rags';
+  let key = 'bandit-raider-rags';
+  if (unit.role === 'leader' || unit.role === 'brute') key = 'bandit-' + unit.role + '-' + (armor === 'scrap' ? 'scrap' : 'hide');
+  else if (unit.role === 'raider') key = 'bandit-raider-' + (armor === 'rags' ? 'rags' : 'hide');
+  else if (unit.role === 'scout') key = 'bandit-scout-rags';
+  return 'assets/models/units/unit-' + key + '.png';
+}
+
+function dialogueChoicesHtml(scene) {
+  return scene.choices.map(function choiceButton(choice, index) {
+    const label = t(choice.labelKey, choice.vars);
+    let detail = choice.hintKey ? t(choice.hintKey) : '';
+    if (choice.chance !== undefined) detail += (detail ? ' · ' : '') + t('dialog.chance', { chance: choice.chance });
+    if (choice.disabled && choice.reason) detail = choice.reason + (detail ? ' · ' + detail : '');
+    const primary = choice.id === 'close' || choice.id === 'leave' || choice.id === 'pass';
+    return '<button type="button" class="dialogue-choice' + (primary ? ' primary-choice' : '') + '" data-dialogue-choice="' + choice.id + '"' + (choice.disabled ? ' disabled' : '') + '><kbd>' + (index + 1) + '</kbd><span><b>' + escapeHtml(label) + '</b><small>' + escapeHtml(detail) + '</small></span><i>›</i></button>';
+  }).join('');
+}
+
+function updateDialogueUi() {
+  if (!dialogueModal || !dialogueContent) return;
+  if (!S.dialogue) { dialogueModal.hidden = true; return; }
+  const scene = Dialogue.getDialogueScene();
+  if (!scene) { dialogueModal.hidden = true; return; }
+  const version = [S.settings.lang, S.dialogue.banditId, S.dialogue.node, S.dialogue.resultKey, scene.hero.inventory.scrap, getLevelInfo(scene.hero).level, scene.squad.morale].join('|');
+  dialogueModal.hidden = false;
+  if (version === S.ui.dialogueVersion) return;
+  S.ui.dialogueVersion = version;
+  const resultTone = scene.node === 'result' ? ' is-' + scene.tone : '';
+  dialogueContent.innerHTML =
+    '<button class="modal-close icon-btn" type="button" data-dialogue-action="close" aria-label="' + escapeHtml(t('dialog.closeAria')) + '">×</button>' +
+    '<div class="dialogue-layout"><div class="dialogue-portrait"><div class="dialogue-portrait-frame"><img src="' + banditPortraitSource(scene.bandit) + '" alt=""></div><span>' + escapeHtml(t('role.' + scene.bandit.role)) + '</span></div>' +
+    '<div class="dialogue-body"><p class="eyebrow">' + escapeHtml(t('dialog.eyebrow')) + '</p><div class="dialogue-speaker"><h2 id="dialogueTitle">' + escapeHtml(unitName(scene.bandit)) + '</h2><span>' + escapeHtml(t('dialog.squadLine', { squad: scene.squadName, morale: scene.morale })) + '</span></div>' +
+    '<blockquote class="dialogue-text' + resultTone + '" aria-live="polite">' + escapeHtml(t(scene.textKey)) + '</blockquote>' +
+    '<div class="dialogue-choices">' + dialogueChoicesHtml(scene) + '</div><p class="dialogue-foot">' + escapeHtml(t('dialog.footHint')) + '</p></div></div>';
+}
+
 export function tickToast(dt) {
   if (S.ui.toastTimer > 0) {
     S.ui.toastTimer -= dt;
@@ -479,20 +542,9 @@ export function tickToast(dt) {
 
 export function showEndModal() {
   if (!endModal) return;
-  S.ui.endMode = 'death';
   endModal.hidden = false;
   $('endEyebrow').textContent = t('end.eyebrow'); $('endTitle').textContent = t('end.title'); $('endText').textContent = t('end.body');
   $('restartBtn').textContent = t('end.restart'); $('endToMenuBtn').textContent = t('end.toMenu');
-}
-
-export function showStoryEndModal() {
-  if (!endModal) return;
-  const hero = getHero(), info = getLevelInfo(hero);
-  S.ui.endMode = 'story';
-  endModal.hidden = false;
-  $('endEyebrow').textContent = t('story.end.eyebrow'); $('endTitle').textContent = t('story.end.title');
-  $('endText').textContent = t('story.end.body', { name: unitName(hero), level: info.level, time: formatTime(S.simTime) });
-  $('restartBtn').textContent = t('story.end.continue'); $('endToMenuBtn').textContent = t('end.toMenu');
 }
 
 export function hideEndModal() { if (endModal) endModal.hidden = true; }
@@ -677,10 +729,9 @@ function updateTopUi() {
   $('clockText').textContent = formatTime(S.simTime); $('speedBtn').textContent = S.timeScale + '×';
   $('pauseBtn').textContent = S.paused ? '▶' : 'II'; $('pauseBtn').classList.toggle('active', S.paused);
   $('pauseBtn').title = t('hud.pauseAria'); $('speedBtn').title = t('hud.speedAria'); $('inventoryBtn').title = t('hud.inventoryAria'); $('settingsBtn').title = t('hud.settingsAria'); $('helpBtn').title = t('hud.helpAria');
+  $('talkBtn').title = t('hud.talkAria'); $('talkBtn').disabled = !Dialogue.findTalkTarget();
   const activeBandits = S.units.filter(function activeBandit(unit) { return unit.faction === 'bandits' && unit.state === 'active'; }).length;
-  const objective = getActiveObjective(getHero());
-  const mission = objective ? (objective.kind === 'relay' ? t('story.obj.relay', { index: objective.index, total: objective.total }) : t('story.obj.beacon')) : t('story.obj.free');
-  $('missionLabel').textContent = t('hud.mission'); $('missionText').textContent = mission; $('threatText').textContent = t('hud.threat', { count: activeBandits }); $('threatText').classList.toggle('danger', activeBandits > 0);
+  $('missionLabel').textContent = t('hud.modeLabel'); $('missionText').textContent = t('hud.sandbox'); $('threatText').textContent = t('hud.threat', { count: activeBandits }); $('threatText').classList.toggle('danger', activeBandits > 0);
   $('coordText').textContent = t('hud.coord', { x: String(Math.round(clamp(S.pointer.worldX, 0, WORLD.w))).padStart(4, '0'), y: String(Math.round(clamp(S.pointer.worldY, 0, WORLD.h))).padStart(4, '0') });
 }
 
@@ -768,8 +819,7 @@ function updateLogUi() {
 export function updateUI() {
   if (S.mode !== 'game' || !inspector) return;
   if (S.gameEnded && endModal.hidden) { if (S.inventoryOpen) closeInventory(); closeLoot(); showEndModal(); }
-  else if (S.ui.storyModalPending && endModal.hidden) { if (S.inventoryOpen) closeInventory(); closeLoot(); showStoryEndModal(); }
-  updateTopUi(); updateSquadDock(); updateInspector(); updateLootUi(); updateLogUi(); updateInventoryUi(); updatePauseUi(); tickToast(0);
+  updateTopUi(); updateSquadDock(); updateInspector(); updateLootUi(); updateLogUi(); updateInventoryUi(); updateDialogueUi(); updatePauseUi(); tickToast(0);
 }
 
 

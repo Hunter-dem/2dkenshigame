@@ -22,6 +22,8 @@ export const S = {
   hovered: null,
   activeLoot: null,
   activeLooterId: null,
+  dialogue: null,
+  dialogueWasPaused: false,
   decalReplay: false,
   units: [],
   squads: {},
@@ -90,8 +92,7 @@ export const S = {
     menuVersion: '',
     inventoryVersion: '',
     inventoryView: 'bag',
-    storyModalPending: false,
-    endMode: '',
+    dialogueVersion: '',
     minimapDragging: false
   },
   runtime: {

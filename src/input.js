@@ -14,6 +14,7 @@ import {
   getWorldCanvas, screenToWorld, clampCamera
 } from './renderer.js';
 import { showToast } from './fx.js';
+import { canTalkToBandit } from './dialogue.js';
 
 const { camera, view, pointer, keys } = S;
 let canvas = null;
@@ -108,7 +109,7 @@ function renderCursorTip() {
       else {
         const squadState = S.squads[object.squadId];
         const morale = squadState ? Math.round(squadState.morale === undefined ? 100 : squadState.morale) : 100;
-        note = t('tip.activeEnemy', { squad: getSquadLabel(object) }) + (squadState && squadState.brokenUntil > S.simTime ? ' · ' + t('status.routing') : ' · ' + t('tip.morale', { morale: morale }));
+        note = t('tip.activeEnemy', { squad: getSquadLabel(object) }) + (squadState && squadState.brokenUntil > S.simTime ? ' · ' + t('status.routing') : ' · ' + t('tip.morale', { morale: morale })) + ' · ' + t(canTalkToBandit(object) ? 'tip.talkBandit' : 'tip.talkBanditFar');
       }
     } else {
       title = t(object.state === 'dead' ? 'tip.downedDead' : 'tip.downedComa', { name: unitName(object) });
@@ -141,7 +142,7 @@ export function refreshPointer() {
   renderCursorTip();
   if (!canvas) return;
   if (pointer.panning) canvas.style.cursor = 'grabbing';
-  else if (S.hovered && S.hovered.kind === 'unit') { const unit = getHitObject(S.hovered); canvas.style.cursor = unit && unit.state === 'active' && unit.faction === 'bandits' ? 'crosshair' : 'pointer'; }
+  else if (S.hovered && S.hovered.kind === 'unit') { const unit = getHitObject(S.hovered); canvas.style.cursor = unit && unit.state === 'active' && unit.faction === 'bandits' ? (canTalkToBandit(unit) ? 'pointer' : 'crosshair') : 'pointer'; }
   else if (S.hovered) canvas.style.cursor = 'pointer';
   else canvas.style.cursor = pointer.down ? 'crosshair' : 'default';
 }
@@ -175,7 +176,7 @@ function handleSelectClick(hit, shift) {
 }
 
 export function handleRightClickAt(worldX, worldY) {
-  if (S.gameEnded || S.helpOpen || S.settingsOpen || S.inventoryOpen) return;
+  if (S.gameEnded || S.helpOpen || S.settingsOpen || S.inventoryOpen || S.dialogue) return;
   const selected = activeSelectedUnits();
   if (!selected.length) { showToast('toast.noActiveOrder', null, 'danger'); return; }
   const hit = pickAtWorld(worldX, worldY), object = getHitObject(hit);
@@ -209,7 +210,7 @@ function updatePointerFromEvent(event) {
 }
 
 function onPointerDown(event) {
-  if (S.mode !== 'game' || S.settingsOpen || S.helpOpen || S.inventoryOpen || S.gameEnded) return;
+  if (S.mode !== 'game' || S.settingsOpen || S.helpOpen || S.inventoryOpen || S.gameEnded || S.dialogue) return;
   updatePointerFromEvent(event);
   if (event.pointerType === 'mouse' && event.button === 2) { handleRightClickAt(pointer.worldX, pointer.worldY); event.preventDefault(); return; }
   if (event.pointerType === 'mouse' && event.button === 1) {
@@ -265,7 +266,7 @@ function onCanvasPointerLeave() { if (!pointer.down) { pointer.inside = false; S
 function onPointerCancel() { window.clearTimeout(touchHoldTimer); pointer.down = false; pointer.panning = false; pointer.selecting = false; pointer.moved = false; pointer.button = -1; pointer.longPress = false; S.ui.minimapDragging = false; }
 
 function onWheel(event) {
-  if (S.mode !== 'game' || S.helpOpen || S.settingsOpen || S.inventoryOpen || S.gameEnded) return;
+  if (S.mode !== 'game' || S.helpOpen || S.settingsOpen || S.inventoryOpen || S.gameEnded || S.dialogue) return;
   updatePointerFromEvent(event); const before = screenToWorld(pointer.x, pointer.y);
   camera.zoom = clamp(camera.zoom * Math.exp(-event.deltaY * 0.0011), ZOOM_MIN, ZOOM_MAX);
   const after = screenToWorld(pointer.x, pointer.y); camera.x += before.x - after.x; camera.y += before.y - after.y; clampCamera(); event.preventDefault();
@@ -281,7 +282,7 @@ export function focusCameraOnSelection() {
 }
 
 export function updateCameraFromKeys(dt) {
-  if (S.mode !== 'game' || S.settingsOpen || S.helpOpen || S.inventoryOpen || S.gameEnded) return;
+  if (S.mode !== 'game' || S.settingsOpen || S.helpOpen || S.inventoryOpen || S.gameEnded || S.dialogue) return;
   let dx = 0, dy = 0;
   if (keys.KeyW || keys.ArrowUp) dy -= 1; if (keys.KeyS || keys.ArrowDown) dy += 1; if (keys.KeyA || keys.ArrowLeft) dx -= 1; if (keys.KeyD || keys.ArrowRight) dx += 1;
   if (!dx && !dy) return;
@@ -292,6 +293,15 @@ export function updateCameraFromKeys(dt) {
 function onKeyDown(event) {
   if (S.mode !== 'game') return;
   const code = event.code;
+  if (S.dialogue) {
+    if (code === 'Escape') { event.preventDefault(); if (!event.repeat) S.actions.closeDialogue(); return; }
+    if (/^Digit[1-4]$/.test(code) && !event.repeat) {
+      const choices = document.querySelectorAll('[data-dialogue-choice]');
+      const target = choices[Number(code.slice(-1)) - 1];
+      if (target) { event.preventDefault(); target.click(); }
+    }
+    return;
+  }
   if (S.inventoryOpen) {
     if (code === 'Escape' || code === 'KeyI' || code === 'Tab') { event.preventDefault(); if (!event.repeat) S.actions.closeInventory(); }
     return;
@@ -309,6 +319,7 @@ function onKeyDown(event) {
     event.preventDefault(); return;
   }
   if (code === 'KeyI' || code === 'Tab') { event.preventDefault(); S.actions.openInventory(); }
+  else if (code === 'KeyE') { event.preventDefault(); S.actions.talkNearest(); }
   else if (code === 'KeyQ') S.actions.handleCommand('medkit');
   else if (code === 'KeyR') S.actions.handleCommand('eat');
   else if (code === 'KeyG') S.actions.handleCommand('lootAll');

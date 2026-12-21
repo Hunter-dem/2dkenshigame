@@ -6,7 +6,6 @@ import {
 } from './utils.js';
 import { t } from './i18n.js';
 import { isArmUsable, getAverageBodyCondition, getTotalBleed } from './body.js';
-import { getHero, getStoryNodes, getActiveObjective } from './progression.js';
 
 const { camera, view, pointer, units, obstacles, containers, limbs, camps, zones, particles, floaters, selection } = S;
 
@@ -634,7 +633,9 @@ function drawUnit(unit) {
   const attackArc = unit.attackAnim > 0 ? Math.sin((1 - unit.attackAnim) * Math.PI) : 0;
   g.save(); g.translate(unit.x, unit.y);
   // Световое пятно отделяет силуэт от тёмного пепла даже при минимальном зуме.
-  const factionGlow = unit.faction === 'player' ? '226, 232, 227' : '191, 96, 79';
+  const squadState = unit.squadId ? S.squads[unit.squadId] : null;
+  const parleyUnit = unit.faction === 'bandits' && squadState && squadState.parleyUntil > S.simTime;
+  const factionGlow = unit.faction === 'player' ? '226, 232, 227' : parleyUnit ? '177, 198, 192' : '191, 96, 79';
   const aura = g.createRadialGradient(0, 1, 2, 0, 1, 31 * scale);
   aura.addColorStop(0, 'rgba(' + factionGlow + ', 0.2)'); aura.addColorStop(0.46, 'rgba(' + factionGlow + ', 0.085)'); aura.addColorStop(1, 'rgba(' + factionGlow + ', 0)');
   g.fillStyle = aura; g.beginPath(); g.arc(0, 1, 31 * scale, 0, Math.PI * 2); g.fill();
@@ -646,7 +647,7 @@ function drawUnit(unit) {
   if (sprite) {
     // Объёмная модель Blender задаёт силуэт, броню и детали роли; конечности и оружие остаются живыми.
     g.save(); g.globalAlpha = unit.hitFlash > 0 ? 0.9 : 1; g.rotate(sway * 0.008);
-    g.shadowColor = unit.faction === 'player' ? 'rgba(238, 242, 235, 0.8)' : 'rgba(213, 119, 101, 0.68)'; g.shadowBlur = unit.faction === 'player' ? 8 : 6;
+    g.shadowColor = unit.faction === 'player' ? 'rgba(238, 242, 235, 0.8)' : parleyUnit ? 'rgba(191, 213, 206, 0.72)' : 'rgba(213, 119, 101, 0.68)'; g.shadowBlur = unit.faction === 'player' ? 8 : 6;
     g.drawImage(sprite, -27, -27, 54, 54); g.shadowBlur = 0; g.shadowColor = 'transparent'; g.restore();
   } else {
     g.fillStyle = colors.cloak; g.beginPath(); g.moveTo(-1, -7.4); g.lineTo(-10.5, -7.8); g.lineTo(-15.4 + sway, -4.9); g.lineTo(-13.1 + sway, -1.8); g.lineTo(-17.6 + sway, 1.4); g.lineTo(-13.2 + sway, 4.4); g.lineTo(-16 + sway, 8); g.lineTo(-7.5, 7.1); g.lineTo(-1, 7.4); g.closePath(); g.fill();
@@ -752,7 +753,8 @@ function drawUnitBar(unit, scale, labeled) {
   if (unit.carriedCorpseId) { g.fillStyle = '#b8a379'; g.fillRect(x + width + 3, y, 2.2, 5.2); g.fillRect(x + width + 6, y + 1, 1.8, 4.2); }
   if (labeled) {
     g.font = '700 12px "Consolas", "Courier New", monospace'; g.textAlign = 'center'; g.lineJoin = 'round'; g.lineWidth = 4; g.strokeStyle = 'rgba(1, 2, 3, 0.94)';
-    g.fillStyle = unit.faction === 'player' ? '#f4f1e8' : '#e3aa9c'; const name = t(unit.nameKey); g.strokeText(name, unit.x, y - 6); g.fillText(name, unit.x, y - 6);
+    const squadState = unit.squadId ? S.squads[unit.squadId] : null;
+    g.fillStyle = unit.faction === 'player' ? '#f4f1e8' : squadState && squadState.parleyUntil > S.simTime ? '#c1d2cc' : '#e3aa9c'; const name = t(unit.nameKey); g.strokeText(name, unit.x, y - 6); g.fillText(name, unit.x, y - 6);
   }
   g.restore();
 }
@@ -869,47 +871,6 @@ function drawWorldLabels(left, top, right, bottom) {
   g.restore();
 }
 
-function drawStoryMarkers(left, top, right, bottom) {
-  const g = ctx, hero = getHero(), nodes = getStoryNodes(hero);
-  nodes.forEach(function drawStoryNode(node) {
-    if (node.x < left - 150 || node.x > right + 150 || node.y < top - 150 || node.y > bottom + 150) return;
-    const active = node.state === 'active', done = node.state === 'done';
-    const pulse = 0.5 + Math.sin(view.realTime * 2.4) * 0.5;
-    const alpha = active ? 1 : done ? 0.44 : 0.2;
-    g.save(); g.translate(node.x, node.y); g.globalAlpha = alpha;
-    if (active) {
-      g.save(); g.strokeStyle = 'rgba(232, 235, 228, ' + (0.38 + pulse * 0.32).toFixed(2) + ')'; g.lineWidth = 1.6; g.setLineDash([7, 7]); g.beginPath(); g.arc(0, 0, 39 + pulse * 3, 0, Math.PI * 2); g.stroke(); g.restore();
-      const glow = g.createRadialGradient(0, 0, 2, 0, 0, 72); glow.addColorStop(0, 'rgba(232, 235, 228, ' + (0.12 + pulse * 0.08).toFixed(2) + ')'); glow.addColorStop(1, 'rgba(232, 235, 228, 0)');
-      g.fillStyle = glow; g.beginPath(); g.arc(0, 0, 72, 0, Math.PI * 2); g.fill();
-    }
-    g.fillStyle = 'rgba(0, 0, 0, 0.48)'; g.beginPath(); g.ellipse(4, 6, node.kind === 'beacon' ? 24 : 18, 11, 0.2, 0, Math.PI * 2); g.fill();
-    if (node.kind === 'relay') {
-      g.rotate(0.22);
-      g.fillStyle = '#171b1c'; roundedRectPath(g, -15, -10, 30, 20, 4); g.fill();
-      g.strokeStyle = active ? '#d7dcd5' : '#717978'; g.lineWidth = 1.4; g.stroke();
-      g.fillStyle = active ? '#bfc7c2' : '#505857'; g.fillRect(-10, -5, 9, 10); g.fillRect(-9, 7, 18, 2.2); g.fillRect(4, -7, 7, 4);
-      g.strokeStyle = active ? '#e3e7df' : '#6c7473'; g.lineWidth = 1.3; g.beginPath(); g.moveTo(10, -5); g.lineTo(18, -17); g.stroke();
-      g.fillStyle = active ? '#f5f6ef' : '#707877'; g.beginPath(); g.arc(18, -17, 2.4 + (active ? pulse * 1.2 : 0), 0, Math.PI * 2); g.fill();
-    } else {
-      g.fillStyle = '#121617'; g.beginPath(); g.arc(0, 0, 24, 0, Math.PI * 2); g.fill();
-      g.strokeStyle = active ? '#dce1da' : '#6c7473'; g.lineWidth = 2; g.stroke();
-      g.strokeStyle = active ? '#e8ebe4' : '#6f7776'; g.lineWidth = 3; g.beginPath(); g.moveTo(-14, 12); g.lineTo(0, -22); g.lineTo(14, 12); g.moveTo(-10, 2); g.lineTo(10, 2); g.stroke();
-      g.fillStyle = active ? '#f4f5ee' : '#737b79'; g.beginPath(); g.arc(0, -23, 3.2 + (active ? pulse * 1.8 : 0), 0, Math.PI * 2); g.fill();
-      if (active) { g.strokeStyle = 'rgba(232, 235, 228, ' + (0.18 + pulse * 0.26).toFixed(2) + ')'; g.lineWidth = 1.2; g.beginPath(); g.arc(0, -23, 10 + pulse * 12, 0, Math.PI * 2); g.stroke(); }
-    }
-    if (active && hero) {
-      const meters = Math.max(0, Math.round(Math.hypot(hero.x - node.x, hero.y - node.y)));
-      g.rotate(node.kind === 'relay' ? -0.22 : 0);
-      const screenPos = worldToScreen(node.x, node.y), placeLeft = screenPos.x > view.w * 0.68;
-      g.textAlign = placeLeft ? 'right' : 'left'; g.textBaseline = 'middle'; g.lineJoin = 'round'; g.font = '700 13px "Consolas", monospace'; g.lineWidth = 4; g.strokeStyle = 'rgba(2, 4, 5, 0.92)';
-      const title = t(node.nameKey) + ' · ' + t('story.distance', { meters: meters });
-      const labelX = placeLeft ? -34 : 34;
-      g.strokeText(title, labelX, 0); g.fillStyle = '#f1efe8'; g.fillText(title, labelX, 0);
-    }
-    g.restore();
-  });
-}
-
 function inView(item, margin, radius) {
   return item.x + radius + margin >= S.viewLeft && item.x - radius - margin <= S.viewRight && item.y + radius + margin >= S.viewTop && item.y - radius - margin <= S.viewBottom;
 }
@@ -958,7 +919,6 @@ export function renderWorld() {
   g.fillStyle = 'rgba(2, 4, 5, 0.16)';
   g.fillRect(left - 40, top - 40, right - left + 80, bottom - top + 80);
   g.restore();
-  drawStoryMarkers(left, top, right, bottom);
   drawParticles(); drawFloaters(); drawUnitOverlays();
   g.restore();
   drawScreenEffects(); drawSelectionBox();
@@ -973,16 +933,8 @@ export function drawMinimap() {
   g.fillStyle = 'rgba(2, 3, 4, 0.34)';
   obstacles.forEach(function dot(obstacle) { const size = Math.max(1.1, obstacle.r * sx * 0.48); g.beginPath(); g.arc(obstacle.x * sx, obstacle.y * sy, size, 0, Math.PI * 2); g.fill(); });
   camps.forEach(function camp(campItem) { g.fillStyle = 'rgba(112, 78, 72, 0.45)'; g.beginPath(); g.arc(campItem.x * sx, campItem.y * sy, 3.2, 0, Math.PI * 2); g.fill(); });
-  const objective = getActiveObjective(getHero());
-  if (objective) {
-    const ox = objective.x * sx, oy = objective.y * sy, pulse = 0.5 + Math.sin(view.realTime * 2.6) * 0.5;
-    g.save(); g.strokeStyle = 'rgba(242, 240, 232, 0.92)'; g.lineWidth = 1.15;
-    g.beginPath(); g.arc(ox, oy, 4.2 + pulse * 1.4, 0, Math.PI * 2); g.stroke();
-    g.beginPath(); g.moveTo(ox, oy - 7); g.lineTo(ox + 4.5, oy); g.lineTo(ox, oy + 7); g.lineTo(ox - 4.5, oy); g.closePath(); g.stroke();
-    g.fillStyle = '#f2f0e8'; g.beginPath(); g.arc(ox, oy, 1.6, 0, Math.PI * 2); g.fill(); g.restore();
-  }
   containers.forEach(function cache(container) { if (container.depleted) return; g.fillStyle = 'rgba(174, 178, 168, 0.68)'; g.fillRect(container.x * sx - 0.8, container.y * sy - 0.8, 1.6, 1.6); });
-  units.forEach(function bandit(unit) { if (unit.faction !== 'bandits' || unit.carriedById) return; const broken = S.squads[unit.squadId] && S.squads[unit.squadId].brokenUntil > S.simTime; g.fillStyle = unit.state === 'active' ? (broken ? '#d0a05e' : '#c65346') : 'rgba(106, 55, 48, 0.52)'; g.beginPath(); g.arc(unit.x * sx, unit.y * sy, unit.state === 'active' ? 1.9 : 1.2, 0, Math.PI * 2); g.fill(); });
+  units.forEach(function bandit(unit) { if (unit.faction !== 'bandits' || unit.carriedById) return; const squad = S.squads[unit.squadId], broken = squad && squad.brokenUntil > S.simTime, parley = squad && squad.parleyUntil > S.simTime; g.fillStyle = unit.state === 'active' ? (broken ? '#d0a05e' : parley ? '#a9c2bb' : '#c65346') : 'rgba(106, 55, 48, 0.52)'; g.beginPath(); g.arc(unit.x * sx, unit.y * sy, unit.state === 'active' ? 1.9 : 1.2, 0, Math.PI * 2); g.fill(); });
   units.forEach(function player(unit) {
     if (unit.faction !== 'player' || unit.carriedById) return; const x = unit.x * sx, y = unit.y * sy;
     g.fillStyle = unit.state === 'active' ? '#e5e2d8' : unit.state === 'coma' ? '#b9bbb4' : '#743a32'; g.beginPath(); g.arc(x, y, 2.5, 0, Math.PI * 2); g.fill();

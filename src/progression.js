@@ -1,11 +1,10 @@
-// Развитие одинокого героя: опыт, уровни, навыки и сюжет о пробуждении маяка.
+// Свободное развитие одинокого героя: опыт, уровни и навыки без сюжетных ограничений.
 import { S, findUnit } from './state.js';
-import { clamp, distance } from './utils.js';
+import { clamp } from './utils.js';
 import { t } from './i18n.js';
 import { pushLog, showToast } from './fx.js';
 
 export const MAX_LEVEL = 30;
-export const STORY_TOTAL_RELAYS = 3;
 
 export const SKILLS = Object.freeze([
   { id: 'steelEdge', branch: 'combat', maxRank: 3, glyph: '⚔', nameKey: 'skill.steelEdge.name', descKey: 'skill.steelEdge.desc' },
@@ -16,17 +15,6 @@ export const SKILLS = Object.freeze([
   { id: 'ashArtisan', branch: 'survival', maxRank: 3, glyph: '⚒', nameKey: 'skill.ashArtisan.name', descKey: 'skill.ashArtisan.desc' }
 ]);
 
-// Три ретранслятора ведут от старта через спорные земли к старой радиомачте на востоке.
-export const STORY_RELAYS = Object.freeze([
-  { id: 'echo1', x: 1740, y: 2580, radius: 58, xp: 120, nameKey: 'story.relay1.name' },
-  { id: 'echo2', x: 2860, y: 1760, radius: 62, xp: 165, nameKey: 'story.relay2.name' },
-  { id: 'echo3', x: 4100, y: 2460, radius: 66, xp: 210, nameKey: 'story.relay3.name' }
-]);
-
-export const STORY_BEACON = Object.freeze({
-  id: 'harpy', x: 5320, y: 2260, radius: 82, xp: 420, nameKey: 'story.beacon.name'
-});
-
 export function createProgression() {
   const skills = {};
   SKILLS.forEach(function emptySkill(skill) { skills[skill.id] = 0; });
@@ -35,8 +23,7 @@ export function createProgression() {
     skillPoints: 0,
     growthLevel: 1,
     skills: skills,
-    story: { chapter: 0, foundRelays: [], completedAt: 0 },
-    stats: { kills: 0, looted: 0, crafted: 0, damageDealt: 0 }
+    stats: { kills: 0, looted: 0, crafted: 0, damageDealt: 0, parleys: 0 }
   };
 }
 
@@ -49,12 +36,10 @@ export function ensureProgression(unit) {
   data.growthLevel = clamp(Math.floor(Number(data.growthLevel) || 1), 1, MAX_LEVEL);
   data.skills = Object.assign({}, base.skills, data.skills || {});
   SKILLS.forEach(function normalizeSkill(skill) { data.skills[skill.id] = clamp(Math.floor(Number(data.skills[skill.id]) || 0), 0, skill.maxRank); });
-  data.story = Object.assign({}, base.story, data.story || {});
-  data.story.chapter = clamp(Math.floor(Number(data.story.chapter) || 0), 0, STORY_TOTAL_RELAYS + 1);
-  data.story.foundRelays = Array.isArray(data.story.foundRelays) ? Array.from(new Set(data.story.foundRelays.filter(function knownRelay(id) { return STORY_RELAYS.some(function relay(entry) { return entry.id === id; }); }))) : [];
-  data.story.completedAt = Math.max(0, Number(data.story.completedAt) || 0);
   data.stats = Object.assign({}, base.stats, data.stats || {});
   Object.keys(data.stats).forEach(function normalizeStat(key) { data.stats[key] = Math.max(0, Math.floor(Number(data.stats[key]) || 0)); });
+  // Удаляем устаревшее служебное поле старых сохранений.
+  delete data.story;
   unit.progression = data;
   return data;
 }
@@ -112,6 +97,7 @@ export function grantXP(unit, amount, reason) {
   }
   if (reason === 'craft') data.stats.crafted += 1;
   else if (reason === 'loot') data.stats.looted += 1;
+  else if (reason === 'parley') data.stats.parleys += 1;
   S.ui.inventoryVersion = '';
   S.ui.inspectorVersion = '';
   return gained;
@@ -142,66 +128,4 @@ export function upgradeSkill(unit, skillId) {
   S.ui.inspectorVersion = '';
   S.ui.squadVersion = '';
   return true;
-}
-
-export function getStoryState(unit) {
-  const hero = unit || getHero();
-  const data = hero ? ensureProgression(hero) : null;
-  return data ? data.story : { chapter: 0, foundRelays: [], completedAt: 0 };
-}
-
-export function getActiveObjective(unit) {
-  const hero = unit || getHero();
-  const story = getStoryState(hero);
-  if (story.chapter < STORY_TOTAL_RELAYS) {
-    const relay = STORY_RELAYS[story.chapter];
-    return { kind: 'relay', id: relay.id, x: relay.x, y: relay.y, radius: relay.radius, nameKey: relay.nameKey, index: story.chapter + 1, total: STORY_TOTAL_RELAYS };
-  }
-  if (story.chapter === STORY_TOTAL_RELAYS) return { kind: 'beacon', id: STORY_BEACON.id, x: STORY_BEACON.x, y: STORY_BEACON.y, radius: STORY_BEACON.radius, nameKey: STORY_BEACON.nameKey, index: STORY_TOTAL_RELAYS, total: STORY_TOTAL_RELAYS };
-  return null;
-}
-
-export function getStoryNodes(unit) {
-  const hero = unit || getHero();
-  const story = getStoryState(hero);
-  const nodes = STORY_RELAYS.map(function relayNode(relay, index) {
-    return {
-      id: relay.id, kind: 'relay', x: relay.x, y: relay.y, radius: relay.radius, nameKey: relay.nameKey,
-      state: story.foundRelays.includes(relay.id) ? 'done' : index === story.chapter ? 'active' : 'dormant'
-    };
-  });
-  nodes.push({
-    id: STORY_BEACON.id, kind: 'beacon', x: STORY_BEACON.x, y: STORY_BEACON.y, radius: STORY_BEACON.radius, nameKey: STORY_BEACON.nameKey,
-    state: story.chapter > STORY_TOTAL_RELAYS ? 'done' : story.chapter === STORY_TOTAL_RELAYS ? 'active' : 'dormant'
-  });
-  return nodes;
-}
-
-export function updateProgression() {
-  const hero = getHero();
-  if (!hero || hero.state !== 'active') return;
-  const data = ensureProgression(hero);
-  const chapter = data.story.chapter;
-  if (chapter < STORY_TOTAL_RELAYS) {
-    const relay = STORY_RELAYS[chapter];
-    if (distance(hero.x, hero.y, relay.x, relay.y) > relay.radius) return;
-    data.story.foundRelays.push(relay.id);
-    data.story.chapter += 1;
-    grantXP(hero, relay.xp, 'story');
-    pushLog('log.relayFound', { index: chapter + 1, total: STORY_TOTAL_RELAYS, xp: relay.xp }, 'good');
-    showToast('story.relayFound', { index: chapter + 1, total: STORY_TOTAL_RELAYS, xp: relay.xp }, 'good');
-    S.ui.squadVersion = '';
-    S.ui.inspectorVersion = '';
-    return;
-  }
-  if (chapter === STORY_TOTAL_RELAYS && distance(hero.x, hero.y, STORY_BEACON.x, STORY_BEACON.y) <= STORY_BEACON.radius) {
-    data.story.chapter = STORY_TOTAL_RELAYS + 1;
-    data.story.completedAt = S.simTime;
-    grantXP(hero, STORY_BEACON.xp, 'story');
-    pushLog('log.beaconAwake', { name: t(hero.nameKey) }, 'good');
-    showToast('story.beaconAwake', { name: t(hero.nameKey) }, 'good');
-    S.ui.storyModalPending = true;
-    S.ui.endMode = 'story';
-    S.paused = true;
-  }
 }

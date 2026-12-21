@@ -1,4 +1,4 @@
-/* Главное меню: чёрная обложка без иллюстраций, крупная типографика и настройки. */
+/* Главное меню: затемнённая Blender-сцена пустоши, крупная типографика и настройки. */
 .main-menu {
   position: absolute;
   z-index: 60;
@@ -14,7 +14,7 @@
 
 .main-menu::before {
   position: fixed;
-  z-index: 0;
+  z-index: 1;
   top: 62%;
   right: 0;
   left: 0;
@@ -27,12 +27,26 @@
 
 .main-menu::after {
   position: fixed;
-  z-index: 0;
+  z-index: 1;
   inset: 0;
   content: "";
   background-image: linear-gradient(var(--menu-grid) 1px, transparent 1px), linear-gradient(90deg, var(--menu-grid) 1px, transparent 1px);
   background-size: 64px 64px;
   mask-image: radial-gradient(ellipse at 63% 50%, #000 0, transparent 72%);
+  pointer-events: none;
+}
+
+.menu-video {
+  position: fixed;
+  z-index: 0;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center center;
+  background: #020303;
+  filter: saturate(0.58) brightness(0.92) contrast(1.08);
   pointer-events: none;
 }
 
@@ -42,16 +56,16 @@
   min-height: 100%;
 }
 
-/* Слой создаёт дымку и вертикальный луч без растрового превью. */
+/* Затемнение поверх анимации оставляет сцену видимой и сохраняет читаемость текста. */
 .menu-shade {
   position: fixed;
   z-index: 1;
   inset: 0;
   pointer-events: none;
   background:
+    linear-gradient(90deg, rgba(0, 0, 0, 0.7) 0%, rgba(0, 0, 0, 0.4) 37%, rgba(0, 0, 0, 0.16) 58%, rgba(0, 0, 0, 0.42) 100%),
     radial-gradient(ellipse 20% 68% at 69% 48%, color-mix(in srgb, var(--ochre) 10%, transparent), transparent 76%),
-    linear-gradient(90deg, rgba(0, 0, 0, 0.22), transparent 34%, transparent 68%, rgba(0, 0, 0, 0.3)),
-    radial-gradient(ellipse at center, transparent 38%, rgba(0, 0, 0, 0.72) 100%);
+    radial-gradient(ellipse at center, transparent 34%, rgba(0, 0, 0, 0.76) 100%);
 }
 
 .menu-shade::before {
@@ -64,7 +78,7 @@
   border: 1px solid var(--line);
   border-radius: 50%;
   box-shadow: 0 0 0 80px rgba(255, 255, 255, 0.012), 0 0 0 81px var(--line);
-  opacity: 0.32;
+  opacity: 0.18;
   transform: translateY(-4%);
 }
 
@@ -940,6 +954,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .menu-video {
+    display: none;
+  }
+
   .menu-action,
   .menu-action::after,
   .menu-action > i,

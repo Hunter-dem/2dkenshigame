@@ -18,6 +18,7 @@ import * as Input from './input.js';
 import * as UI from './ui.js';
 import { getMoveSpeedFactor, getUsableLegs } from './body.js';
 import * as Progression from './progression.js';
+import * as Dialogue from './dialogue.js';
 
 let lastFrameTime = 0;
 let accumulator = 0;
@@ -46,8 +47,8 @@ function resetTransientUi() {
   S.ui.renderedLogVersion = -1;
   S.ui.inspectorVersion = ''; S.ui.lootVersion = ''; S.ui.squadVersion = ''; S.ui.resourceVersion = ''; S.ui.menuVersion = '';
   S.ui.toast = null; S.ui.toastTimer = 0; S.ui.minimapDragging = false; S.ui.inventoryView = 'bag';
+  S.dialogue = null; S.dialogueWasPaused = false;
   S.helpOpen = false; S.settingsOpen = false; S.inventoryOpen = false; S.helpWasPaused = false; S.settingsWasPaused = false; S.inventoryWasPaused = false;
-  S.ui.storyModalPending = false; S.ui.endMode = '';
   S.pointer.down = false; S.pointer.panning = false; S.pointer.selecting = false; S.pointer.moved = false; S.pointer.button = -1; S.pointer.inside = false; S.pointer.longPress = false;
   Object.keys(S.keys).forEach(function clearKey(code) { S.keys[code] = false; });
 }
@@ -116,12 +117,36 @@ export function toMenu() {
 }
 
 function togglePause() {
-  if (S.mode !== 'game' || S.helpOpen || S.settingsOpen || S.inventoryOpen || S.gameEnded) return;
+  if (S.mode !== 'game' || S.helpOpen || S.settingsOpen || S.inventoryOpen || S.gameEnded || S.dialogue) return;
   S.paused = !S.paused; UI.updatePauseUi();
   if (S.paused) { SAVE.writeSave(); SAVE.refreshSaveAvailability(); }
 }
 
 function toggleSpeed() { if (S.mode === 'game') S.timeScale = S.timeScale === 1 ? 2 : 1; }
+
+function talkNearest(unitId) {
+  if (S.mode !== 'game' || S.gameEnded || S.helpOpen || S.settingsOpen || S.inventoryOpen) return false;
+  const target = unitId ? findUnit(unitId) : Dialogue.findTalkTarget();
+  if (!target) { FX.showToast('toast.noTalkTarget', null); UI.updateUI(); return false; }
+  const opened = Dialogue.startDialogue(target);
+  UI.updateUI();
+  return opened;
+}
+
+function chooseDialogue(choiceId) {
+  if (!S.dialogue) return false;
+  const result = Dialogue.chooseDialogue(choiceId);
+  if (result.close) Dialogue.closeDialogue();
+  UI.updateUI();
+  return true;
+}
+
+function closeDialogueAction() {
+  if (!S.dialogue) return false;
+  Dialogue.closeDialogue();
+  UI.updateUI();
+  return true;
+}
 
 function setTheme(themeId) {
   const unifiedTheme = VALID_THEMES[0];
@@ -264,10 +289,13 @@ function buildDebugBridge() {
     progress: function progressDebug(unitId) { const unit = findUnit(unitId || 'p_kai'); return unit ? Object.assign({ level: Progression.getLevelInfo(unit) }, JSON.parse(JSON.stringify(Progression.ensureProgression(unit)))) : null; },
     grantXp: function grantXpDebug(amount, unitId) { const unit = findUnit(unitId || 'p_kai'); const gained = Progression.grantXP(unit, Number(amount) || 0, 'debug'); UI.updateUI(); return gained; },
     upgradeSkill: function upgradeSkillDebug(skillId, unitId) { const ok = Progression.upgradeSkill(findUnit(unitId || 'p_kai'), skillId); UI.updateUI(); return ok; },
-    story: function storyDebug() { const hero = Progression.getHero(); return { objective: Progression.getActiveObjective(hero), nodes: Progression.getStoryNodes(hero) }; },
-    storyStep: function storyStepDebug() { Progression.updateProgression(); UI.updateUI(); return Progression.getActiveObjective(Progression.getHero()); },
+    talk: function talkDebug(unitId) { return talkNearest(unitId || undefined); },
+    dialogueChoice: function dialogueChoiceDebug(choiceId) { const ok = chooseDialogue(choiceId); const scene = Dialogue.getDialogueScene(); return { ok: ok, active: !!S.dialogue, node: S.dialogue ? S.dialogue.node : null, resultKey: S.dialogue ? S.dialogue.resultKey : null, paused: S.paused, textKey: scene ? scene.textKey : null, choices: scene ? scene.choices : [] }; },
+    closeDialogue: closeDialogueAction,
+    dialogueState: function dialogueStateDebug() { const scene = Dialogue.getDialogueScene(); if (scene) return { active: true, banditId: scene.bandit.id, squadId: scene.squad.id, node: scene.node, textKey: scene.textKey, choices: scene.choices, parleyUntil: scene.squad.parleyUntil || 0, alertUntil: scene.squad.alertUntil || 0, challengeUntil: scene.squad.challengeUntil || 0 }; const target = Dialogue.findTalkTarget(); const hero = Progression.getHero(); const nearby = target || S.units.filter(function bandit(u) { return u.faction === 'bandits' && u.state === 'active'; }).sort(function(a,b){ return Math.hypot(a.x-hero.x,a.y-hero.y)-Math.hypot(b.x-hero.x,b.y-hero.y); })[0]; const squad = nearby ? S.squads[nearby.squadId] : null; return { active: false, targetId: target ? target.id : null, simTime: S.simTime, nearbySquad: nearby ? nearby.squadId : null, nearbyId: nearby ? nearby.id : null, nearbyDist: nearby ? Math.round(Math.hypot(nearby.x-hero.x,nearby.y-hero.y)) : -1, nearbyThink: nearby && nearby.ai ? nearby.ai.think : null, nearbyMoving: nearby ? nearby.moving : null, parleyUntil: squad ? squad.parleyUntil || 0 : 0, alertUntil: squad ? squad.alertUntil || 0 : 0, challengeUntil: squad ? squad.challengeUntil || 0 : 0, cooldown: squad ? squad.challengeCooldownUntil || 0 : 0 }; },
     recipes: function recipesDebug() { return Crafting.RECIPES.map(function recipe(recipeItem) { return { id: recipeItem.id, cost: Object.assign({}, recipeItem.cost), output: Object.assign({}, recipeItem.output) }; }); },
     damage: function damageDebug(unitId, part, amount, sourceId, weaponId) { const target = findUnit(unitId), source = sourceId ? findUnit(sourceId) : null; if (!target || !PART_INFO[part]) return null; const result = Combat.applyDamage(target, part, amount, source, WEAPONS[weaponId] || WEAPONS.club, {}); UI.updateUI(); return result; },
+    collapse: function collapseDebug(unitId, withMedkit) { const target = findUnit(unitId); if (!target) return false; if (withMedkit === false) target.inventory.medkit = 0; Combat.sendToComa(target, 'cause.bloodLoss', null); UI.updateUI(); return true; },
     sever: function severDebug(unitId, part, sourceId) { const target = findUnit(unitId); if (!target || !LIMB_PARTS.includes(part)) return false; Combat.severLimb(target, part, sourceId ? findUnit(sourceId) : null, 'debug'); UI.updateUI(); return true; },
     fracture: function fractureDebug(unitId, part) { const target = findUnit(unitId); if (!target || !LIMB_PARTS.includes(part)) return false; Combat.fractureLimb(target, part); UI.updateUI(); return true; },
     kill: function killDebug(unitId) { const target = findUnit(unitId); if (!target) return false; Combat.killUnit(target, 'cause.exam', null, {}); UI.updateUI(); return true; },
@@ -288,7 +316,8 @@ function boot() {
     S.actions = {
       newGame: newGame, continueGame: continueGame, toMenu: toMenu, togglePause: togglePause, toggleSpeed: toggleSpeed,
       setTheme: setTheme, setLanguage: setLanguageAction, openHelp: UI.openHelp, closeHelp: UI.closeHelp,
-      openSettings: UI.openSettings, closeSettings: UI.closeSettings, openInventory: UI.openInventory, closeInventory: UI.closeInventory, handleCommand: UI.handleCommand
+      openSettings: UI.openSettings, closeSettings: UI.closeSettings, openInventory: UI.openInventory, closeInventory: UI.closeInventory, handleCommand: UI.handleCommand,
+      talkNearest: talkNearest, chooseDialogue: chooseDialogue, closeDialogue: closeDialogueAction
     };
     Input.bindWorldInput(Renderer.getWorldCanvas(), document.getElementById('minimap'), document.getElementById('cursorTip'));
     window.addEventListener('resize', onResize);

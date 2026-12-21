@@ -8,7 +8,7 @@ import {
   rnd, clamp, distance, turnToward, setRandomSeed, mulberry32
 } from './utils.js';
 import { t } from './i18n.js';
-import { showToast, addFloater, spawnDustPuff, updateEffects } from './fx.js';
+import { pushLog, showToast, addFloater, spawnDustPuff, updateEffects } from './fx.js';
 import {
   getCarryWeight, getCarryLimit, getLootEntries, openLoot, closeLoot
 } from './items.js';
@@ -18,7 +18,8 @@ import {
 import { attemptAttack, useMedkit, eatFood, killUnit, sendToComa } from './combat.js';
 import { alertSquad } from './squads.js';
 import { stampFootprint, stampBloodDrop, stainBlood } from './world.js';
-import { createProgression, updateProgression } from './progression.js';
+import { createProgression } from './progression.js';
+import { beginBanditChallenge, isParleyActive } from './dialogue.js';
 
 const LEGACY = WORLD.legacyScale;
 
@@ -466,6 +467,31 @@ function updateBanditAI(unit, dt) {
     squad.morale = Math.max(squad.morale, 55);
     ai.wait = rnd(1.5, 4);
   }
+  const parley = isParleyActive(squad);
+  if (parley) {
+    ai.targetId = null;
+    unit.attackId = null;
+  }
+  // Пока идёт оклик, вся банда стоит на месте и смотрит на героя, даже между тиками ИИ.
+  if (!parley && squad.challengeUntil > 0) {
+    const challengeRange = (unit.role === 'scout' ? 285 : 248) * 1.28;
+    const challengeTarget = findUnit(squad.targetId);
+    if (squad.challengeUntil <= S.simTime && squad.alertUntil <= S.simTime) {
+      squad.challengeUntil = 0;
+      squad.challengeCooldownUntil = S.simTime + 12;
+      if (challengeTarget && isTargetable(challengeTarget)) alertSquad(unit.squadId, challengeTarget, unit);
+    } else if (challengeTarget && isTargetable(challengeTarget) && distance(unit.x, unit.y, challengeTarget.x, challengeTarget.y) <= challengeRange && squad.alertUntil <= S.simTime) {
+      ai.targetId = challengeTarget.id;
+      ai.wait = 0;
+      unit.moving = false; unit.moveSpeed = 0; unit.vx = 0; unit.vy = 0;
+      unit.angle = turnToward(unit.angle, Math.atan2(challengeTarget.y - unit.y, challengeTarget.x - unit.x), clamp(dt * 4, 0, 1));
+      return;
+    } else {
+      squad.challengeUntil = 0;
+      squad.targetId = null;
+      ai.targetId = null;
+    }
+  }
   let target = null;
   if (squad.alertUntil > S.simTime && squad.targetId) {
     target = findUnit(squad.targetId);
@@ -473,7 +499,7 @@ function updateBanditAI(unit, dt) {
       squad.alertUntil = 0; squad.targetId = null; target = null; ai.targetId = null; ai.wait = rnd(2, 4);
     }
   }
-  if (!target && ai.think <= 0) {
+  if (!parley && !target && ai.think <= 0) {
     ai.think = rnd(0.3, 0.48);
     let nearest = null;
     let nearestDist = unit.role === 'scout' ? 285 : 248;
@@ -482,7 +508,15 @@ function updateBanditAI(unit, dt) {
       const dist = distance(unit.x, unit.y, candidate.x, candidate.y);
       if (dist < nearestDist) { nearest = candidate; nearestDist = dist; }
     });
-    if (nearest) { alertSquad(unit.squadId, nearest, null); target = nearest; }
+    if (nearest) {
+      if (squad.challengeCooldownUntil > S.simTime && squad.alertUntil <= S.simTime) {
+        alertSquad(unit.squadId, nearest, null);
+        target = nearest;
+      } else {
+        beginBanditChallenge(squad, nearest);
+        target = nearest;
+      }
+    }
   }
   if (target) {
     ai.targetId = target.id; ai.wait = 0;
@@ -557,13 +591,16 @@ function updateBleedingAndNeeds(unit, dt) {
     unit.comaTimer -= dt;
     if (unit.faction === 'player' && unit.inventory.medkit > 0 && getUsableArms(unit) > 0 && unit.comaTimer < COMA_DURATION - 1.5) {
       unit.inventory.medkit -= 1;
-      unit.blood = 32;
-      unit.state = 'active';
-      unit.comaTimer = 0;
-      PARTS.forEach(function emergencyBandage(part) { unit.parts[part].bleed = 0; if (!unit.parts[part].severed && unit.parts[part].hp > 0) unit.parts[part].hp = Math.min(unit.parts[part].max, unit.parts[part].hp + unit.parts[part].max * 0.08); });
-      addFloater(unit.x, unit.y - 32, 'float.awake', null, '#e0e1d8', 12);
+      wakeSoloHero(unit, 32, 0.08);
       pushLog('log.emergencyMedkit', { name: t(unit.nameKey) }, 'good');
       showToast('toast.emergencyMedkit', { name: t(unit.nameKey) }, 'good');
+      return;
+    }
+    // Одинокий герой сам приходит в себя после короткого обморока: союзника для спасения нет.
+    if (unit.faction === 'player' && unit.comaTimer <= COMA_DURATION - 12) {
+      wakeSoloHero(unit, 24, 0.06);
+      pushLog('log.selfRecover', { name: t(unit.nameKey) }, 'good');
+      showToast('toast.selfRecover', { name: t(unit.nameKey) }, 'good');
       return;
     }
     unit.poolTimer = (unit.poolTimer === undefined ? 0.5 : unit.poolTimer) - dt;
@@ -573,6 +610,19 @@ function updateBleedingAndNeeds(unit, dt) {
     }
     if (unit.comaTimer <= 0) killUnit(unit, 'cause.bloodLoss', unit.lastDamageFrom ? findUnit(unit.lastDamageFrom) : null, {});
   }
+}
+
+function wakeSoloHero(unit, bloodAfter, healRatio) {
+  unit.blood = bloodAfter;
+  unit.state = 'active';
+  unit.comaTimer = 0;
+  unit.order = null;
+  unit.attackId = null;
+  PARTS.forEach(function stabilizeWound(part) {
+    unit.parts[part].bleed = 0;
+    if (!unit.parts[part].severed && unit.parts[part].hp > 0) unit.parts[part].hp = Math.min(unit.parts[part].max, unit.parts[part].hp + unit.parts[part].max * healRatio);
+  });
+  addFloater(unit.x, unit.y - 32, 'float.awake', null, '#e0e1d8', 12);
 }
 
 function separateUnits() {
@@ -632,7 +682,6 @@ export function stepSimulation(dt) {
       else updateBanditAI(unit, dt);
     }
   });
-  updateProgression();
   separateUnits();
   updateCarriedPositions();
   updateEffects(dt);
