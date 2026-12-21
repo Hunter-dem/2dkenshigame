@@ -18,6 +18,7 @@ import {
 import { attemptAttack, useMedkit, eatFood, killUnit, sendToComa } from './combat.js';
 import { alertSquad } from './squads.js';
 import { stampFootprint, stampBloodDrop, stainBlood } from './world.js';
+import { createProgression, updateProgression } from './progression.js';
 
 const LEGACY = WORLD.legacyScale;
 
@@ -50,7 +51,8 @@ export function createUnit(options) {
     stagger: 0, healLock: 0, useCooldown: 0, moving: false, vx: 0, vy: 0, moveSpeed: 0,
     walkPhase: rnd(0, Math.PI * 2), footSide: 1, footAccum: 0, bleedAccum: 0, poolTimer: undefined,
     dustTimer: undefined, deadAt: -1,
-    lastDamageFrom: null, paletteSeed: rnd(0, 100000), statusText: '', weightHeavy: false, totalBleedCache: 0
+    lastDamageFrom: null, paletteSeed: rnd(0, 100000), statusText: '', weightHeavy: false, totalBleedCache: 0,
+    progression: options.progression || null
   };
 }
 
@@ -59,19 +61,14 @@ export function initializeSquadsAndUnits() {
   Object.keys(S.squads).forEach(function clearSquad(key) { delete S.squads[key]; });
 
   const startKai = { x: lx(1136), y: ly(1308) };
-  const startNira = { x: lx(1172), y: ly(1338) };
   const kai = createUnit({
     id: 'p_kai', faction: 'player', squadId: 'player', nameKey: 'names.kai', role: 'drifter',
     x: startKai.x, y: startKai.y, angle: 0.1, baseSpeed: 108, skill: 0.56, hunger: 77,
-    weapon: 'blade', armor: 'rags', inventory: { food: 1, medkit: 1, scrap: 3, cloth: 2, parts: 0, weapons: [], armors: [] }
+    weapon: 'blade', armor: 'rags', inventory: { food: 2, medkit: 2, scrap: 5, cloth: 3, parts: 1, weapons: [], armors: [] },
+    progression: createProgression()
   });
-  const nira = createUnit({
-    id: 'p_nira', faction: 'player', squadId: 'player', nameKey: 'names.nira', role: 'drifter',
-    x: startNira.x, y: startNira.y, angle: -0.2, baseSpeed: 110, skill: 0.52, hunger: 68,
-    weapon: 'pipe', armor: 'rags', inventory: { food: 2, medkit: 1, scrap: 2, cloth: 1, parts: 1, weapons: [], armors: [] }
-  });
-  S.units.push(kai, nira);
-  S.squads.player = { id: 'player', faction: 'player', memberIds: [kai.id, nira.id] };
+  S.units.push(kai);
+  S.squads.player = { id: 'player', faction: 'player', memberIds: [kai.id] };
 
   function scaledPatrol(points) {
     return points.map(function scalePoint(point) { return [lx(point[0]), ly(point[1])]; });
@@ -558,6 +555,17 @@ function updateBleedingAndNeeds(unit, dt) {
   }
   if (unit.state === 'coma') {
     unit.comaTimer -= dt;
+    if (unit.faction === 'player' && unit.inventory.medkit > 0 && getUsableArms(unit) > 0 && unit.comaTimer < COMA_DURATION - 1.5) {
+      unit.inventory.medkit -= 1;
+      unit.blood = 32;
+      unit.state = 'active';
+      unit.comaTimer = 0;
+      PARTS.forEach(function emergencyBandage(part) { unit.parts[part].bleed = 0; if (!unit.parts[part].severed && unit.parts[part].hp > 0) unit.parts[part].hp = Math.min(unit.parts[part].max, unit.parts[part].hp + unit.parts[part].max * 0.08); });
+      addFloater(unit.x, unit.y - 32, 'float.awake', null, '#e0e1d8', 12);
+      pushLog('log.emergencyMedkit', { name: t(unit.nameKey) }, 'good');
+      showToast('toast.emergencyMedkit', { name: t(unit.nameKey) }, 'good');
+      return;
+    }
     unit.poolTimer = (unit.poolTimer === undefined ? 0.5 : unit.poolTimer) - dt;
     if (unit.poolTimer <= 0) {
       unit.poolTimer = rnd(2.4, 4.2);
@@ -624,6 +632,7 @@ export function stepSimulation(dt) {
       else updateBanditAI(unit, dt);
     }
   });
+  updateProgression();
   separateUnits();
   updateCarriedPositions();
   updateEffects(dt);

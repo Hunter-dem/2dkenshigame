@@ -4,6 +4,7 @@ import { clamp, lerp } from './utils.js';
 import { getWeapon } from './state.js';
 import { getWeightSpeedFactor } from './items.js';
 import { t } from './i18n.js';
+import { getSkillRank } from './progression.js';
 
 export function getTotalBleed(unit) {
   return PARTS.reduce(function sum(total, part) { return total + (unit.parts[part].bleed || 0); }, 0);
@@ -78,6 +79,7 @@ export function getAttackProfile(unit) {
     damageMult *= lerp(0.76, 1, fed);
     cooldownMult *= lerp(1.18, 1, fed);
   }
+  damageMult *= 1 + getSkillRank(unit, 'steelEdge') * 0.1;
   return {
     weapon: weapon,
     damageMult: damageMult,

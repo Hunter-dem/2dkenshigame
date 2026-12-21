@@ -4,6 +4,8 @@ import { ITEM_INFO, WEAPONS, ARMORS } from './config.js';
 import { giveWeaponToUnit, giveArmorToUnit } from './items.js';
 import { pushLog, showToast, addFloater } from './fx.js';
 import { t } from './i18n.js';
+import { rnd } from './utils.js';
+import { getSkillRank, grantXP } from './progression.js';
 
 export const RECIPES = Object.freeze([
   { id: 'field_medkit', category: 'medical', nameKey: 'recipe.fieldMedkit.name', descKey: 'recipe.fieldMedkit.desc', output: { kind: 'item', id: 'medkit', count: 1 }, cost: { scrap: 2, cloth: 1 } },
@@ -51,10 +53,20 @@ export function craftRecipe(recipeId, unit) {
   Object.keys(recipe.cost).forEach(function spend(item) {
     unit.inventory[item] = (unit.inventory[item] || 0) - recipe.cost[item];
   });
+  const artisanRank = getSkillRank(unit, 'ashArtisan');
+  let savedItem = '';
+  if (artisanRank > 0) {
+    Object.keys(recipe.cost).some(function trySave(item) {
+      if (recipe.cost[item] > 0 && rnd() < artisanRank * 0.14) { unit.inventory[item] = (unit.inventory[item] || 0) + 1; savedItem = item; return true; }
+      return false;
+    });
+  }
   if (recipe.output.kind === 'item') unit.inventory[recipe.output.id] = (unit.inventory[recipe.output.id] || 0) + (recipe.output.count || 1);
   else if (recipe.output.kind === 'weapon') giveWeaponToUnit(unit, recipe.output.id);
   else if (recipe.output.kind === 'armor') giveArmorToUnit(unit, recipe.output.id);
   const itemName = getRecipeOutputName(recipe);
+  grantXP(unit, (recipe.output.kind === 'item' ? 14 : 22) * (1 + artisanRank * 0.15), 'craft');
+  if (savedItem) pushLog('log.craftSaved', { name: t(unit.nameKey), item: t(ITEM_INFO[savedItem].nameKey) }, 'good');
   addFloater(unit.x, unit.y - 30, 'float.crafted', { item: itemName }, '#d2b171', 12);
   pushLog('log.crafted', { name: t(unit.nameKey), item: itemName }, 'good');
   showToast('toast.crafted', { item: itemName }, 'good');

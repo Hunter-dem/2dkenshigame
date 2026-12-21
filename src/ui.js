@@ -17,6 +17,10 @@ import {
 import { useMedkit, eatFood } from './combat.js';
 import { RECIPES, canCraft, craftRecipe, getRecipeBlockReason, getRecipeOutputName } from './crafting.js';
 import { pushLog, showToast } from './fx.js';
+import {
+  SKILLS, getHero, ensureProgression, getLevelInfo, getSkillRank,
+  canUpgradeSkill, upgradeSkill, getActiveObjective
+} from './progression.js';
 
 const $ = function id(value) { return document.getElementById(value); };
 
@@ -34,8 +38,6 @@ let inventoryModal = null;
 let inventoryContent = null;
 let endModal = null;
 let gameLayer = null;
-let menuPreview = null;
-let previewCard = null;
 
 function unitName(unit) {
   return t(unit.nameKey);
@@ -70,15 +72,17 @@ export function bindUI() {
   inventoryContent = $('inventoryContent');
   endModal = $('endModal');
   gameLayer = $('gameLayer');
-  menuPreview = $('menuPreview');
-  previewCard = $('previewCard');
 
   $('pauseBtn').addEventListener('click', function () { S.actions.togglePause(); });
   $('speedBtn').addEventListener('click', function () { S.actions.toggleSpeed(); });
   $('settingsBtn').addEventListener('click', openSettings);
   $('helpBtn').addEventListener('click', openHelp);
   $('inventoryBtn').addEventListener('click', openInventory);
-  $('restartBtn').addEventListener('click', function () { S.actions.newGame(); });
+  $('restartBtn').addEventListener('click', function () {
+    if (S.ui.endMode === 'story') {
+      S.ui.storyModalPending = false; S.ui.endMode = ''; endModal.hidden = true; S.paused = false; updatePauseUi(); updateUI();
+    } else S.actions.newGame();
+  });
   $('endToMenuBtn').addEventListener('click', function () { S.actions.toMenu(); });
   window.addEventListener('keydown', function menuEnter(event) {
     if (S.mode !== 'menu' || (event.code !== 'Enter' && event.code !== 'NumpadEnter') || event.repeat) return;
@@ -97,8 +101,6 @@ export function bindUI() {
     }
     const lang = event.target.closest('[data-menu-lang]');
     if (lang) { S.actions.setLanguage(lang.getAttribute('data-menu-lang')); return; }
-    const theme = event.target.closest('[data-menu-theme]');
-    if (theme) S.actions.setTheme(theme.getAttribute('data-menu-theme'));
   });
 
   squadDock.addEventListener('click', function (event) {
@@ -115,6 +117,7 @@ export function bindUI() {
   });
 
   inspector.addEventListener('click', function (event) {
+    if (event.target.closest('[data-open-progression]')) { S.ui.inventoryView = 'skills'; openInventory(); return; }
     const button = event.target.closest('[data-aim]');
     if (!button) return;
     const part = button.getAttribute('data-aim');
@@ -138,7 +141,6 @@ export function bindUI() {
   settingsModal.addEventListener('click', function (event) {
     if (event.target === settingsModal) { closeSettings(); return; }
     const close = event.target.closest('[data-close-modal="settings"]'); if (close) { closeSettings(); return; }
-    const theme = event.target.closest('[data-settings-theme]'); if (theme) { S.actions.setTheme(theme.getAttribute('data-settings-theme')); return; }
     const lang = event.target.closest('[data-settings-lang]'); if (lang) { S.actions.setLanguage(lang.getAttribute('data-settings-lang')); return; }
     const action = event.target.closest('[data-settings-action]');
     if (!action) return;
@@ -151,6 +153,8 @@ export function bindUI() {
   inventoryModal.addEventListener('click', function (event) {
     if (event.target === inventoryModal) { closeInventory(); return; }
     const close = event.target.closest('[data-close-modal="inventory"]'); if (close) { closeInventory(); return; }
+    const viewTab = event.target.closest('[data-inv-view]');
+    if (viewTab) { S.ui.inventoryView = viewTab.getAttribute('data-inv-view') === 'skills' ? 'skills' : 'bag'; S.ui.inventoryVersion = ''; updateUI(); return; }
     const unitTab = event.target.closest('[data-inv-unit]');
     if (unitTab) {
       const id = unitTab.getAttribute('data-inv-unit');
@@ -190,6 +194,8 @@ export function bindUI() {
     }
     const craft = event.target.closest('[data-craft-id]');
     if (craft) { craftRecipe(craft.getAttribute('data-craft-id'), unit); S.ui.inventoryVersion = ''; updateUI(); return; }
+    const skill = event.target.closest('[data-skill-id]');
+    if (skill) { upgradeSkill(unit, skill.getAttribute('data-skill-id')); S.ui.inventoryVersion = ''; updateUI(); return; }
     const action = event.target.closest('[data-inv-action]');
     if (!action) return;
     if (action.getAttribute('data-inv-action') === 'drop-body') { dropCarriedCorpse(unit); pushLog('log.bodyDropped', { name: unitName(unit) }); }
@@ -209,6 +215,7 @@ export function applyStaticTranslations() {
 
 export function renderMenu() {
   if (!menuRoot) return;
+  document.title = t('meta.title');
   const meta = S.save.meta;
   const signature = [S.settings.lang, S.settings.theme, S.save.available ? 1 : 0, meta ? meta.savedAt : 0, meta ? meta.simTime : 0].join('|');
   if (signature === S.ui.menuVersion) return;
@@ -219,10 +226,8 @@ export function renderMenu() {
   const languageButtons = LANGUAGES.map(function languageButton(language) {
     return '<button type="button" class="segmented-btn' + (S.settings.lang === language.id ? ' active' : '') + '" data-menu-lang="' + language.id + '"><b>' + language.short + '</b><span>' + escapeHtml(language.label) + '</span></button>';
   }).join('');
-  const themeButtons = THEMES.map(function themeButton(theme, index) {
-    const swatches = theme.swatches.map(function swatch(color) { return '<i style="background:' + color + '"></i>'; }).join('');
-    return '<button type="button" class="theme-card' + (S.settings.theme === theme.id ? ' active' : '') + '" data-menu-theme="' + theme.id + '" aria-pressed="' + (S.settings.theme === theme.id) + '"><span class="theme-number">0' + (index + 1) + '</span><span class="theme-swatch">' + swatches + '</span><span class="theme-copy"><b>' + escapeHtml(t(theme.nameKey)) + '</b><small>' + escapeHtml(t(theme.descKey)) + '</small></span></button>';
-  }).join('');
+  const singleTheme = THEMES[0];
+  const styleSwatches = singleTheme.swatches.map(function swatch(color) { return '<i style="background:' + color + '"></i>'; }).join('');
   menuRoot.innerHTML =
     '<div class="menu-shade"></div>' +
     '<div class="menu-inner">' +
@@ -243,15 +248,13 @@ export function renderMenu() {
           '</div>' +
         '</section>' +
         '<aside class="menu-config panel">' +
-          '<div class="preview-frame"><div class="preview-label"><i></i>' + escapeHtml(t('menu.preview')) + '</div><canvas id="previewCard" width="720" height="404" aria-label="' + escapeHtml(t('menu.preview')) + '"></canvas><div class="preview-scan"></div></div>' +
           '<section class="menu-setting"><h2>' + escapeHtml(t('menu.language')) + '</h2><div class="language-switch">' + languageButtons + '</div></section>' +
-          '<section class="menu-setting"><h2>' + escapeHtml(t('menu.theme')) + '</h2><div class="theme-list">' + themeButtons + '</div><p class="setting-note">' + escapeHtml(t('menu.themeHint')) + '</p></section>' +
+          '<div class="menu-style-plate"><span class="menu-style-label">' + escapeHtml(t('menu.styleLabel')) + '</span><span class="theme-swatch">' + styleSwatches + '</span><span class="theme-copy"><b>' + escapeHtml(t(singleTheme.nameKey)) + '</b><small>' + escapeHtml(t(singleTheme.descKey)) + '</small></span></div>' +
           '<p class="local-save-note">' + escapeHtml(t('menu.localSave')) + '</p>' +
         '</aside>' +
       '</div>' +
       '<footer class="menu-footer"><span><kbd>' + escapeHtml(t('menu.footerSelectKey')) + '</kbd> ' + escapeHtml(t('menu.footerSelect')) + '</span><span><kbd>ENTER</kbd> ' + escapeHtml(t('menu.footerConfirm')) + '</span><span>' + escapeHtml(t('menu.footerSoundOff')) + '</span></footer>' +
     '</div>';
-  previewCard = $('previewCard');
 }
 
 export function showMenu() {
@@ -301,12 +304,10 @@ export function closeHelp() {
 
 function renderSettingsContent() {
   const langs = LANGUAGES.map(function langButton(lang) { return '<button type="button" class="segmented-btn' + (S.settings.lang === lang.id ? ' active' : '') + '" data-settings-lang="' + lang.id + '"><b>' + lang.short + '</b><span>' + escapeHtml(lang.label) + '</span></button>'; }).join('');
-  const themes = THEMES.map(function themeCard(theme, index) { return '<button type="button" class="theme-card' + (S.settings.theme === theme.id ? ' active' : '') + '" data-settings-theme="' + theme.id + '" aria-pressed="' + (S.settings.theme === theme.id) + '"><span class="theme-number">0' + (index + 1) + '</span><span class="theme-swatch">' + theme.swatches.map(function swatch(color) { return '<i style="background:' + color + '"></i>'; }).join('') + '</span><span class="theme-copy"><b>' + escapeHtml(t(theme.nameKey)) + '</b><small>' + escapeHtml(t(theme.descKey)) + '</small></span></button>'; }).join('');
   $('settingsContent').innerHTML =
     '<button class="modal-close icon-btn" type="button" data-close-modal="settings" aria-label="' + escapeHtml(t('settings.closeAria')) + '">×</button>' +
     '<p class="eyebrow">' + escapeHtml(t('settings.eyebrow')) + '</p><h2>' + escapeHtml(t('settings.title')) + '</h2>' +
-    '<div class="settings-grid"><section><h3>' + escapeHtml(t('settings.themeTitle')) + '</h3><div class="theme-list">' + themes + '</div></section>' +
-    '<section><h3>' + escapeHtml(t('settings.langTitle')) + '</h3><div class="language-switch">' + langs + '</div><p class="setting-note">' + escapeHtml(t('settings.note')) + '</p></section></div>' +
+    '<div class="settings-grid settings-grid-single"><section><h3>' + escapeHtml(t('settings.langTitle')) + '</h3><div class="language-switch">' + langs + '</div><p class="setting-note">' + escapeHtml(t('settings.note')) + '</p></section></div>' +
     '<div class="settings-actions"><button type="button" class="rough-btn" data-settings-action="resume">' + escapeHtml(t('settings.resume')) + '</button><button type="button" class="rough-btn secondary" data-settings-action="help">' + escapeHtml(t('settings.help')) + '</button><button type="button" class="rough-btn secondary" data-settings-action="menu">' + escapeHtml(t('settings.toMenu')) + '</button></div>';
 }
 
@@ -382,26 +383,25 @@ export function closeInventory() {
 }
 
 function inventoryItemsHtml(unit) {
-  const glyphs = { food: '▤', medkit: '+', scrap: '▰', cloth: '≈', parts: '⚙' };
   return ['food', 'medkit', 'scrap', 'cloth', 'parts'].map(function itemCard(item) {
     const info = ITEM_INFO[item];
     const count = unit.inventory[item] || 0;
     let action = '';
     if (item === 'food' && count > 0) action = '<button type="button" class="inv-small-btn" data-inv-use="food">' + escapeHtml(t('inv.useFood')) + '</button>';
     if (item === 'medkit' && count > 0) action = '<button type="button" class="inv-small-btn" data-inv-use="medkit">' + escapeHtml(t('inv.useMedkit')) + '</button>';
-    return '<article class="inv-item-card' + (count <= 0 ? ' is-empty' : '') + '"><span class="inv-glyph glyph-' + item + '">' + glyphs[item] + '</span><div class="inv-item-copy"><span>' + escapeHtml(t(info.nameKey)) + '</span><b>' + count + '</b><small>' + escapeHtml(t(info.noteKey)) + '</small></div>' + action + '</article>';
+    return '<article class="inv-item-card' + (count <= 0 ? ' is-empty' : '') + '"><div class="inv-item-visual"><img src="assets/models/items/item-' + item + '.png" alt=""><b>' + count + '</b></div><div class="inv-item-copy"><span>' + escapeHtml(t(info.nameKey)) + '</span><small>' + escapeHtml(t(info.noteKey)) + '</small>' + action + '</div></article>';
   }).join('');
 }
 
 function inventoryEquipmentHtml(unit) {
   const weapon = getWeapon(unit), armor = getArmor(unit);
   const weapons = unit.inventory.weapons.length ? unit.inventory.weapons.map(function weaponRow(id, index) {
-    return '<div class="inv-spare-row"><span><b>' + escapeHtml(t(WEAPONS[id].nameKey)) + '</b><small>' + escapeHtml(t(WEAPONS[id].noteKey)) + '</small></span><button type="button" class="inv-small-btn" data-inv-equip-weapon="' + index + '">' + escapeHtml(t('inv.equip')) + '</button></div>';
+    return '<div class="inv-spare-row"><img class="inv-spare-icon" src="assets/models/items/weapon-' + id + '.png" alt=""><span><b>' + escapeHtml(t(WEAPONS[id].nameKey)) + '</b><small>' + escapeHtml(t(WEAPONS[id].noteKey)) + '</small></span><button type="button" class="inv-small-btn" data-inv-equip-weapon="' + index + '">' + escapeHtml(t('inv.equip')) + '</button></div>';
   }).join('') : '<p class="inv-none">' + escapeHtml(t('inv.noSpareWeapons')) + '</p>';
   const armors = unit.inventory.armors.length ? unit.inventory.armors.map(function armorRow(id, index) {
-    return '<div class="inv-spare-row"><span><b>' + escapeHtml(t(ARMORS[id].nameKey)) + '</b><small>' + escapeHtml(t(ARMORS[id].noteKey)) + '</small></span><button type="button" class="inv-small-btn" data-inv-equip-armor="' + index + '">' + escapeHtml(t('inv.equip')) + '</button></div>';
+    return '<div class="inv-spare-row"><img class="inv-spare-icon" src="assets/models/items/armor-' + id + '.png" alt=""><span><b>' + escapeHtml(t(ARMORS[id].nameKey)) + '</b><small>' + escapeHtml(t(ARMORS[id].noteKey)) + '</small></span><button type="button" class="inv-small-btn" data-inv-equip-armor="' + index + '">' + escapeHtml(t('inv.equip')) + '</button></div>';
   }).join('') : '<p class="inv-none">' + escapeHtml(t('inv.noSpareArmor')) + '</p>';
-  return '<div class="inv-gear-grid"><article class="inv-gear-card"><span class="inv-glyph">⚔</span><div><small>' + escapeHtml(t('inv.weapon')) + '</small><b>' + escapeHtml(t(weapon.nameKey)) + '</b><p>' + escapeHtml(t(weapon.noteKey)) + '</p></div></article><article class="inv-gear-card"><span class="inv-glyph">⬟</span><div><small>' + escapeHtml(t('inv.armor')) + '</small><b>' + escapeHtml(t(armor.nameKey)) + '</b><p>' + escapeHtml(t(armor.noteKey)) + '</p></div></article></div><div class="inv-spare-grid"><div><h4>' + escapeHtml(t('inv.spareWeapons')) + '</h4>' + weapons + '</div><div><h4>' + escapeHtml(t('inv.spareArmor')) + '</h4>' + armors + '</div></div>';
+  return '<div class="inv-gear-grid"><article class="inv-gear-card"><span class="inv-glyph inv-gear-model"><img src="assets/models/items/weapon-' + weapon.id + '.png" alt=""></span><div><small>' + escapeHtml(t('inv.weapon')) + '</small><b>' + escapeHtml(t(weapon.nameKey)) + '</b><p>' + escapeHtml(t(weapon.noteKey)) + '</p></div></article><article class="inv-gear-card"><span class="inv-glyph inv-gear-model"><img src="assets/models/items/armor-' + armor.id + '.png" alt=""></span><div><small>' + escapeHtml(t('inv.armor')) + '</small><b>' + escapeHtml(t(armor.nameKey)) + '</b><p>' + escapeHtml(t(armor.noteKey)) + '</p></div></article></div><div class="inv-spare-grid"><div><h4>' + escapeHtml(t('inv.spareWeapons')) + '</h4>' + weapons + '</div><div><h4>' + escapeHtml(t('inv.spareArmor')) + '</h4>' + armors + '</div></div>';
 }
 
 function inventoryRecipesHtml(unit) {
@@ -417,24 +417,50 @@ function inventoryRecipesHtml(unit) {
   }).join('');
 }
 
+function inventoryProgressHtml(unit) {
+  const info = getLevelInfo(unit), data = ensureProgression(unit);
+  return '<section class="hero-progress" aria-label="' + escapeHtml(t('prog.aria')) + '">' +
+    '<div class="hero-level"><small>' + escapeHtml(t('prog.levelShort')) + '</small><b>' + info.level + '</b></div>' +
+    '<div class="hero-xp"><div class="hero-xp-head"><span>' + escapeHtml(t('prog.xpLabel')) + '</span><b>' + (info.max ? 'MAX' : info.xp + ' / ' + info.next + ' ' + escapeHtml(t('prog.xpUnit'))) + '</b></div><div class="hero-xp-track"><i style="width:' + info.percent.toFixed(1) + '%"></i></div></div>' +
+    '<div class="hero-points' + (data.skillPoints > 0 ? ' has-points' : '') + '"><b>' + data.skillPoints + '</b><span>' + escapeHtml(t('prog.pointsShort')) + '</span></div>' +
+  '</section>';
+}
+
+function inventorySkillsHtml(unit) {
+  const data = ensureProgression(unit);
+  const intro = '<p class="skill-intro">' + escapeHtml(t(data.skillPoints > 0 ? 'prog.pointsReady' : 'prog.pointsNone')) + '</p>';
+  const rows = SKILLS.map(function skillRow(skill) {
+    const rank = getSkillRank(unit, skill.id), canLearn = canUpgradeSkill(unit, skill.id), maxed = rank >= skill.maxRank;
+    const pips = Array.from({ length: skill.maxRank }, function makePip(_, index) { return '<i class="' + (index < rank ? 'filled' : '') + '"></i>'; }).join('');
+    const action = maxed ? '<span class="skill-max">' + escapeHtml(t('prog.maxed')) + '</span>' : '<button type="button" class="skill-learn-btn" data-skill-id="' + skill.id + '"' + (canLearn ? '' : ' disabled') + '>' + escapeHtml(t('prog.learn')) + '</button>';
+    return '<article class="skill-card' + (rank > 0 ? ' is-learned' : '') + (canLearn ? ' can-learn' : '') + '"><span class="skill-glyph">' + skill.glyph + '</span><div class="skill-copy"><small>' + escapeHtml(t('skill.branch.' + skill.branch)) + '</small><b>' + escapeHtml(t(skill.nameKey)) + '</b><p>' + escapeHtml(t(skill.descKey)) + '</p></div><div class="skill-side"><span class="skill-pips" aria-label="' + escapeHtml(t('prog.rankAria', { rank: rank, max: skill.maxRank })) + '">' + pips + '</span>' + action + '</div></article>';
+  }).join('');
+  return intro + '<div class="skill-list">' + rows + '</div>';
+}
+
 function updateInventoryUi() {
   if (!S.inventoryOpen || !inventoryContent) return;
   const unit = getInventoryUnit();
   if (!unit) { inventoryContent.innerHTML = '<div class="inv-empty">' + escapeHtml(t('insp.emptyTitle')) + '</div>'; return; }
   const weight = getCarryWeight(unit), limit = getCarryLimit(unit), players = S.units.filter(function player(item) { return item.faction === 'player'; });
-  const version = [S.settings.lang, unit.id, players.map(function tab(item) { return item.id + ':' + item.state; }).join(','), Object.keys(ITEM_INFO).map(function count(item) { return item + '=' + (unit.inventory[item] || 0); }).join(','), unit.weapon, unit.armor, unit.inventory.weapons.join(','), unit.inventory.armors.join(','), weight.toFixed(1), unit.carriedCorpseId || ''].join('|');
+  const levelInfo = getLevelInfo(unit), progressionData = ensureProgression(unit), inventoryView = S.ui.inventoryView === 'skills' ? 'skills' : 'bag';
+  const version = [S.settings.lang, unit.id, inventoryView, players.map(function tab(item) { return item.id + ':' + item.state; }).join(','), Object.keys(ITEM_INFO).map(function count(item) { return item + '=' + (unit.inventory[item] || 0); }).join(','), unit.weapon, unit.armor, unit.inventory.weapons.join(','), unit.inventory.armors.join(','), weight.toFixed(1), unit.carriedCorpseId || '', levelInfo.level, levelInfo.xp, progressionData.skillPoints, SKILLS.map(function rank(skill) { return progressionData.skills[skill.id]; }).join(',')].join('|');
   if (version === S.ui.inventoryVersion) return;
   S.ui.inventoryVersion = version;
   const tabs = players.map(function tabButton(item) {
     return '<button type="button" class="inv-unit-tab' + (item.id === unit.id ? ' active' : '') + '" data-inv-unit="' + item.id + '"><b>' + escapeHtml(unitName(item)) + '</b><small>' + escapeHtml(getStatusLabel(item)) + '</small></button>';
   }).join('');
   const dropBody = unit.carriedCorpseId ? '<button type="button" class="inv-secondary-btn" data-inv-action="drop-body">' + escapeHtml(t('inv.dropBody')) + '</button>' : '';
+  const viewTabs = '<div class="inv-view-tabs" role="tablist"><button type="button" class="inv-view-tab' + (inventoryView === 'bag' ? ' active' : '') + '" data-inv-view="bag">' + escapeHtml(t('inv.tabBag')) + '</button><button type="button" class="inv-view-tab' + (inventoryView === 'skills' ? ' active' : '') + '" data-inv-view="skills">' + escapeHtml(t('inv.tabSkills')) + (progressionData.skillPoints > 0 ? '<b>' + progressionData.skillPoints + '</b>' : '') + '</button></div>';
+  const bagContent = '<div class="inv-section-title"><span>' + escapeHtml(t('inv.gearTitle')) + '</span></div>' + inventoryEquipmentHtml(unit) + '<div class="inv-section-title"><span>' + escapeHtml(t('inv.itemsTitle')) + '</span></div><div class="inv-items-grid">' + inventoryItemsHtml(unit) + '</div>' + dropBody;
+  const skillsContent = '<div class="inv-section-title"><span>' + escapeHtml(t('prog.title')) + '</span><small>' + escapeHtml(t('prog.pointsAvailable', { points: progressionData.skillPoints })) + '</small></div>' + inventorySkillsHtml(unit);
   inventoryContent.innerHTML =
     '<button class="modal-close icon-btn" type="button" data-close-modal="inventory" aria-label="' + escapeHtml(t('inv.closeAria')) + '">×</button>' +
     '<header class="inventory-head"><div><p class="eyebrow">' + escapeHtml(t('inv.eyebrow')) + '</p><h2 id="inventoryTitle">' + escapeHtml(t('inv.title', { name: unitName(unit) })) + '</h2></div><div class="inv-unit-tabs">' + tabs + '</div></header>' +
     '<div class="inventory-load"><span>' + escapeHtml(t('inv.load', { weight: weight.toFixed(1), limit: limit })) + '</span><div class="inv-load-bar"><i class="' + (weight > limit ? 'over' : '') + '" style="width:' + clamp(weight / limit, 0, 1) * 100 + '%"></i></div></div>' +
+    inventoryProgressHtml(unit) + viewTabs +
     '<div class="inventory-grid">' +
-      '<section class="inventory-column"><div class="inv-section-title"><span>' + escapeHtml(t('inv.gearTitle')) + '</span></div>' + inventoryEquipmentHtml(unit) + '<div class="inv-section-title"><span>' + escapeHtml(t('inv.itemsTitle')) + '</span></div><div class="inv-items-grid">' + inventoryItemsHtml(unit) + '</div>' + dropBody + '</section>' +
+      '<section class="inventory-column">' + (inventoryView === 'skills' ? skillsContent : bagContent) + '</section>' +
       '<section class="inventory-column craft-column"><div class="inv-section-title"><span>' + escapeHtml(t('inv.craftTitle')) + '</span><small>' + escapeHtml(t('inv.craftHint')) + '</small></div><div class="recipe-list">' + inventoryRecipesHtml(unit) + '</div></section>' +
     '</div>' +
     '<footer class="inventory-foot"><span>' + escapeHtml(t('inv.footHint')) + '</span></footer>';
@@ -453,56 +479,189 @@ export function tickToast(dt) {
 
 export function showEndModal() {
   if (!endModal) return;
+  S.ui.endMode = 'death';
   endModal.hidden = false;
   $('endEyebrow').textContent = t('end.eyebrow'); $('endTitle').textContent = t('end.title'); $('endText').textContent = t('end.body');
   $('restartBtn').textContent = t('end.restart'); $('endToMenuBtn').textContent = t('end.toMenu');
 }
 
+export function showStoryEndModal() {
+  if (!endModal) return;
+  const hero = getHero(), info = getLevelInfo(hero);
+  S.ui.endMode = 'story';
+  endModal.hidden = false;
+  $('endEyebrow').textContent = t('story.end.eyebrow'); $('endTitle').textContent = t('story.end.title');
+  $('endText').textContent = t('story.end.body', { name: unitName(hero), level: info.level, time: formatTime(S.simTime) });
+  $('restartBtn').textContent = t('story.end.continue'); $('endToMenuBtn').textContent = t('end.toMenu');
+}
+
 export function hideEndModal() { if (endModal) endModal.hidden = true; }
 
-export function getMenuCanvas() { return menuPreview; }
-export function getPreviewCardCanvas() { return previewCard || $('previewCard'); }
-
 function partTone(info) {
-  if (info.severed) return '#4d2422';
-  if (info.fractured) return '#a47a40';
+  if (info.severed) return '#54231f';
+  if (info.fractured) return '#c8b99c';
   const ratio = clamp(info.hp / info.max, 0, 1);
-  if (ratio > 0.62) return '#87815d';
-  if (ratio > 0.32) return '#9a7945';
-  return '#914737';
+  if (ratio > 0.68) return '#aab2af';
+  if (ratio > 0.36) return '#c1baa7';
+  return '#a94d44';
 }
 
 function drawBodyDiagram(targetCanvas, unit) {
   const g = targetCanvas.getContext('2d');
   g.setTransform(2, 0, 0, 2, 0, 0); g.clearRect(0, 0, 108, 166);
-  g.strokeStyle = 'rgba(174, 143, 88, 0.11)'; g.lineWidth = 1; g.beginPath(); g.moveTo(54, 8); g.lineTo(54, 158); g.moveTo(16, 84); g.lineTo(92, 84); g.stroke();
-  g.strokeStyle = 'rgba(174, 143, 88, 0.19)';
-  for (let tick = 0; tick < 4; tick += 1) { g.beginPath(); g.moveTo(51, 12 + tick * 44); g.lineTo(57, 12 + tick * 44); g.stroke(); }
-  function limb(part, points) {
-    const info = unit.parts[part];
+
+  // Тёмная техническая подложка вместо пустого поля со штрихами.
+  const plate = g.createLinearGradient(0, 0, 108, 166);
+  plate.addColorStop(0, '#0c0f0f'); plate.addColorStop(0.55, '#070909'); plate.addColorStop(1, '#030404');
+  g.fillStyle = plate; g.fillRect(0, 0, 108, 166);
+  g.strokeStyle = 'rgba(213, 220, 216, 0.055)'; g.lineWidth = 0.75;
+  for (let y = 18; y < 160; y += 18) { g.beginPath(); g.moveTo(8, y + 0.5); g.lineTo(100, y + 0.5); g.stroke(); }
+  g.beginPath(); g.moveTo(54.5, 7); g.lineTo(54.5, 159); g.stroke();
+  g.strokeStyle = 'rgba(221, 226, 221, 0.2)'; g.lineWidth = 1.1;
+  g.beginPath();
+  g.moveTo(8, 17); g.lineTo(8, 8); g.lineTo(17, 8); g.moveTo(91, 8); g.lineTo(100, 8); g.lineTo(100, 17);
+  g.moveTo(8, 149); g.lineTo(8, 158); g.lineTo(17, 158); g.moveTo(91, 158); g.lineTo(100, 158); g.lineTo(100, 149);
+  g.stroke();
+  g.strokeStyle = 'rgba(220, 226, 221, 0.34)';
+  for (let tick = 0; tick < 5; tick += 1) { g.beginPath(); g.moveTo(51, 14 + tick * 34); g.lineTo(58, 14 + tick * 34); g.stroke(); }
+
+  function trace(points) {
+    g.beginPath(); g.moveTo(points[0][0], points[0][1]);
+    for (let i = 1; i < points.length; i += 1) g.lineTo(points[i][0], points[i][1]);
+  }
+
+  function drawJointLine(origin, joint, halfWidth, color, width) {
+    const dx = joint[0] - origin[0], dy = joint[1] - origin[1], length = Math.hypot(dx, dy) || 1;
+    const nx = -dy / length, ny = dx / length;
+    g.strokeStyle = color; g.lineWidth = width || 0.9; g.beginPath();
+    g.moveTo(joint[0] - nx * halfWidth, joint[1] - ny * halfWidth);
+    g.lineTo(joint[0] + nx * halfWidth, joint[1] + ny * halfWidth); g.stroke();
+  }
+
+  function drawSegment(part, points, width, armored) {
+    const info = unit.parts[part], tone = partTone(info), ratio = info.severed ? 0 : clamp(info.hp / info.max, 0, 1);
     g.save(); g.lineCap = 'round'; g.lineJoin = 'round';
     if (info.severed) {
-      g.strokeStyle = 'rgba(128, 64, 53, 0.34)'; g.lineWidth = 7; g.setLineDash([3, 4]); g.beginPath(); g.moveTo(points[0][0], points[0][1]); for (let i = 1; i < points.length; i += 1) g.lineTo(points[i][0], points[i][1]); g.stroke(); g.setLineDash([]);
-      const end = points[points.length - 1]; g.strokeStyle = '#874434'; g.lineWidth = 1.6; g.beginPath(); g.moveTo(end[0] - 4, end[1] - 4); g.lineTo(end[0] + 4, end[1] + 4); g.moveTo(end[0] + 4, end[1] - 4); g.lineTo(end[0] - 4, end[1] + 4); g.stroke(); g.restore(); return;
+      // Призрачный контур показывает, какой части больше нет, а тёмная культя остаётся на схеме.
+      g.strokeStyle = 'rgba(158, 166, 163, 0.2)'; g.lineWidth = Math.max(2, width * 0.5); g.setLineDash([2.2, 3.2]); trace(points); g.stroke(); g.setLineDash([]);
+      const sx = points[0][0], sy = points[0][1];
+      g.fillStyle = '#150c0b'; g.beginPath(); g.arc(sx, sy, width * 0.67, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#6f302b'; g.beginPath(); g.arc(sx, sy, width * 0.45, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = '#d0a095'; g.lineWidth = 1.15; g.beginPath(); g.arc(sx, sy, width * 0.47, -1.2, 1.35); g.stroke();
+      g.strokeStyle = '#3d1614'; g.lineWidth = 1.6; g.beginPath(); g.moveTo(sx - 2.2, sy - 2); g.lineTo(sx + 2.2, sy + 2); g.moveTo(sx + 2, sy - 2); g.lineTo(sx - 2.2, sy + 2); g.stroke();
+      g.restore(); return;
     }
-    g.strokeStyle = 'rgba(7, 6, 5, 0.78)'; g.lineWidth = 12; g.beginPath(); g.moveTo(points[0][0], points[0][1]); for (let i = 1; i < points.length; i += 1) g.lineTo(points[i][0], points[i][1]); g.stroke();
-    g.strokeStyle = partTone(info); g.lineWidth = 8; g.beginPath(); g.moveTo(points[0][0], points[0][1]); for (let i = 1; i < points.length; i += 1) g.lineTo(points[i][0], points[i][1]); g.stroke();
-    if (info.fractured) { const mid = points[1]; g.strokeStyle = '#33271e'; g.lineWidth = 1.3; g.beginPath(); g.moveTo(mid[0] - 5, mid[1] - 2); g.lineTo(mid[0] + 5, mid[1] + 2); g.moveTo(mid[0] + 3, mid[1] - 5); g.lineTo(mid[0] - 3, mid[1] + 5); g.stroke(); }
+
+    g.strokeStyle = 'rgba(0, 0, 0, 0.9)'; g.lineWidth = width + 4.4; trace(points); g.stroke();
+    g.strokeStyle = tone; g.lineWidth = width; trace(points); g.stroke();
+    // Узкий холодный блик превращает плоскую линию в объёмную латную конечность.
+    g.strokeStyle = 'rgba(242, 244, 237, 0.2)'; g.lineWidth = Math.max(1.2, width * 0.2);
+    const highlight = points.map(function lift(point) { return [point[0] - width * 0.17, point[1] - width * 0.13]; });
+    trace(highlight); g.stroke();
+    drawJointLine(points[0], points[1], width * 0.47, 'rgba(2, 4, 5, 0.68)', 1.25);
+
+    if (armored) {
+      const ax = points[1][0] + (points[2][0] - points[1][0]) * 0.54, ay = points[1][1] + (points[2][1] - points[1][1]) * 0.54;
+      drawJointLine(points[1], [ax, ay], width * 0.47, 'rgba(4, 6, 7, 0.66)', 1.35);
+      drawJointLine(points[1], [ax, ay], width * 0.34, 'rgba(226, 230, 223, 0.25)', 0.65);
+    }
+
+    if (ratio < 0.74) {
+      const wound = points[2], alpha = clamp((0.74 - ratio) * 1.1, 0.26, 0.78);
+      g.fillStyle = 'rgba(128, 43, 37, ' + alpha.toFixed(2) + ')'; g.beginPath();
+      g.ellipse(wound[0] + width * 0.08, wound[1] - 2.5, width * 0.42, width * 0.76, 0.28, 0, Math.PI * 2); g.fill();
+    }
+
+    if (info.fractured) {
+      const fx = points[1][0], fy = points[1][1] + 2.2;
+      g.strokeStyle = '#211b18'; g.lineWidth = 2.1; g.beginPath();
+      g.moveTo(fx - 4.6, fy - 3.2); g.lineTo(fx - 1.2, fy - 0.7); g.lineTo(fx + 0.8, fy - 2); g.lineTo(fx + 4.5, fy + 2.8); g.stroke();
+      g.strokeStyle = '#f1e2c5'; g.lineWidth = 0.8; g.beginPath();
+      g.moveTo(fx - 4.2, fy - 3.4); g.lineTo(fx - 1.3, fy - 1); g.lineTo(fx + 0.7, fy - 2.2); g.lineTo(fx + 4, fy + 2.3); g.stroke();
+    }
     g.restore();
   }
-  limb('lleg', [[46, 78], [41, 114], [38, 147]]); limb('rleg', [[62, 78], [67, 114], [70, 147]]); limb('larm', [[42, 44], [29, 73], [30, 101]]); limb('rarm', [[66, 44], [79, 73], [78, 101]]);
-  g.fillStyle = 'rgba(7, 6, 5, 0.8)'; g.beginPath(); g.moveTo(40, 38); g.quadraticCurveTo(54, 33, 68, 38); g.lineTo(65, 80); g.quadraticCurveTo(54, 86, 43, 80); g.closePath(); g.fill();
-  const torsoGradient = g.createLinearGradient(43, 40, 65, 82); torsoGradient.addColorStop(0, partTone(unit.parts.torso)); torsoGradient.addColorStop(1, unit.parts.torso.hp > 0 ? '#4d4938' : '#5a2a26'); g.fillStyle = torsoGradient;
-  g.beginPath(); g.moveTo(43, 40); g.quadraticCurveTo(54, 36, 65, 40); g.lineTo(62, 77); g.quadraticCurveTo(54, 82, 46, 77); g.closePath(); g.fill(); g.strokeStyle = 'rgba(18, 14, 11, 0.68)'; g.lineWidth = 1.2; g.stroke();
-  g.strokeStyle = 'rgba(20, 16, 13, 0.36)'; g.lineWidth = 1; g.beginPath(); g.moveTo(54, 42); g.lineTo(54, 74); g.moveTo(47, 51); g.quadraticCurveTo(54, 55, 61, 51); g.moveTo(47, 61); g.quadraticCurveTo(54, 65, 61, 61); g.stroke();
-  if (unit.parts.torso.hp < unit.parts.torso.max * 0.35) { g.fillStyle = 'rgba(114, 43, 34, 0.6)'; g.beginPath(); g.ellipse(58, 60, 6, 4, 0.4, 0, Math.PI * 2); g.fill(); }
-  g.fillStyle = 'rgba(7, 6, 5, 0.82)'; g.beginPath(); g.arc(54, 25, 13.2, 0, Math.PI * 2); g.fill(); g.fillStyle = partTone(unit.parts.head); g.beginPath(); g.arc(54, 25, 10.8, 0, Math.PI * 2); g.fill();
-  g.strokeStyle = 'rgba(19, 15, 12, 0.55)'; g.lineWidth = 1; g.beginPath(); g.moveTo(54, 15); g.lineTo(54, 35); g.moveTo(44, 25); g.lineTo(64, 25); g.stroke();
-  if (unit.parts.head.hp < unit.parts.head.max * 0.45) { g.fillStyle = 'rgba(101, 37, 31, 0.68)'; g.beginPath(); g.ellipse(59, 21, 5, 4, 0.3, 0, Math.PI * 2); g.fill(); }
+
+  drawSegment('lleg', [[46.3, 79], [41.5, 112.5], [38.3, 146]], 8.4, true);
+  drawSegment('rleg', [[61.7, 79], [66.5, 112.5], [69.7, 146]], 8.4, true);
+  drawSegment('larm', [[42, 44], [31.2, 71], [29.8, 99.5]], 7.1, true);
+  drawSegment('rarm', [[66, 44], [76.8, 71], [78.2, 99.5]], 7.1, true);
+
+  function torsoPath() {
+    g.beginPath();
+    g.moveTo(42.7, 41.4); g.bezierCurveTo(45.5, 36.6, 62.5, 36.6, 65.3, 41.4);
+    g.lineTo(63.6, 59.2); g.bezierCurveTo(63.1, 68.5, 61, 77.4, 58.2, 82.4);
+    g.quadraticCurveTo(54, 85.7, 49.8, 82.4); g.bezierCurveTo(47, 77.4, 44.9, 68.5, 44.4, 59.2);
+    g.closePath();
+  }
+
+  const torsoInfo = unit.parts.torso, torsoRatio = clamp(torsoInfo.hp / torsoInfo.max, 0, 1), torsoColor = partTone(torsoInfo);
+  g.save(); g.fillStyle = torsoColor; torsoPath(); g.fill();
+  const torsoShade = g.createLinearGradient(42, 38, 66, 82);
+  torsoShade.addColorStop(0, 'rgba(248, 247, 239, 0.25)'); torsoShade.addColorStop(0.42, 'rgba(255, 255, 255, 0)'); torsoShade.addColorStop(1, 'rgba(0, 0, 0, 0.52)');
+  g.fillStyle = torsoShade; torsoPath(); g.fill();
+  g.strokeStyle = 'rgba(0, 0, 0, 0.92)'; g.lineWidth = 2.3; g.lineJoin = 'round'; torsoPath(); g.stroke();
+  torsoPath(); g.clip();
+  // Грудные пластины, центральный шов и сегменты живота.
+  g.strokeStyle = 'rgba(5, 7, 8, 0.56)'; g.lineWidth = 1;
+  g.beginPath(); g.moveTo(45.8, 43.4); g.quadraticCurveTo(49.2, 46.5, 53.6, 45.1); g.quadraticCurveTo(50.6, 51.8, 48.5, 57.2); g.stroke();
+  g.beginPath(); g.moveTo(62.2, 43.4); g.quadraticCurveTo(58.8, 46.5, 54.4, 45.1); g.quadraticCurveTo(57.4, 51.8, 59.5, 57.2); g.stroke();
+  g.beginPath(); g.moveTo(54, 43); g.lineTo(54, 77.5); g.stroke();
+  [60.2, 65.1, 70, 74.8].forEach(function abdomenLine(y, index) { const half = 6.2 - index * 0.35; g.beginPath(); g.moveTo(54 - half, y); g.quadraticCurveTo(54, y + 2.1, 54 + half, y); g.stroke(); });
+  g.fillStyle = 'rgba(3, 5, 6, 0.52)'; g.fillRect(43, 78.4, 22, 2.6);
+  g.strokeStyle = 'rgba(236, 237, 229, 0.16)'; g.lineWidth = 0.7; g.beginPath(); g.moveTo(46.2, 48.4); g.quadraticCurveTo(49.2, 50.2, 51, 49.3); g.moveTo(61.8, 48.4); g.quadraticCurveTo(58.8, 50.2, 57, 49.3); g.stroke();
+
+  if (torsoRatio < 0.78) {
+    const alpha = clamp((0.78 - torsoRatio) * 1.35, 0.25, 0.8);
+    g.fillStyle = 'rgba(123, 40, 35, ' + alpha.toFixed(2) + ')'; g.beginPath(); g.ellipse(58.4, 58.8, 5.3, 7.8, 0.45, 0, Math.PI * 2); g.fill();
+    if (torsoRatio < 0.4) { g.beginPath(); g.ellipse(49.2, 68.3, 3.5, 5.4, -0.5, 0, Math.PI * 2); g.fill(); }
+  }
+  if (torsoInfo.hp <= 0) {
+    g.strokeStyle = '#1b0908'; g.lineWidth = 2; g.beginPath(); g.moveTo(48.8, 49.2); g.lineTo(56.2, 60.5); g.lineTo(52.7, 65.8); g.lineTo(60.1, 75.8); g.stroke();
+    g.strokeStyle = '#e4c4b7'; g.lineWidth = 0.7; g.beginPath(); g.moveTo(49.2, 49); g.lineTo(56.5, 60.4); g.lineTo(53.2, 65.7); g.lineTo(60.4, 75.4); g.stroke();
+  }
+  g.restore();
+
+  // Наплечники связывают руки с корпусом и читаются как отдельные броневые узлы.
+  [['larm', 41.1, 42.5], ['rarm', 66.9, 42.5]].forEach(function shoulder(entry) {
+    const part = entry[0], info = unit.parts[part], cx = entry[1], cy = entry[2];
+    g.fillStyle = '#050707'; g.beginPath(); g.ellipse(cx, cy, 8.3, 7.4, 0, 0, Math.PI * 2); g.fill();
+    const guard = g.createLinearGradient(cx - 6, cy - 6, cx + 6, cy + 6); guard.addColorStop(0, info.severed ? '#3c2220' : partTone(info)); guard.addColorStop(1, info.severed ? '#120c0c' : '#4e5655');
+    g.fillStyle = guard; g.beginPath(); g.ellipse(cx, cy, 6.2, 5.3, 0, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = 'rgba(2, 4, 5, 0.82)'; g.lineWidth = 1.25; g.stroke();
+    g.strokeStyle = 'rgba(238, 240, 233, 0.34)'; g.lineWidth = 0.8; g.beginPath(); g.arc(cx, cy, 4.4, Math.PI * 1.08, Math.PI * 1.85); g.stroke();
+    g.fillStyle = 'rgba(4, 6, 7, 0.74)'; g.beginPath(); g.arc(cx + (cx < 54 ? -2.3 : 2.3), cy + 0.4, 1.15, 0, Math.PI * 2); g.fill();
+  });
+
+  // Голова в капюшоне и броневой маске.
+  const headInfo = unit.parts.head, headRatio = clamp(headInfo.hp / headInfo.max, 0, 1), headColor = partTone(headInfo);
+  g.fillStyle = '#080a0a'; g.fillRect(49.5, 33.3, 9, 7.2);
+  g.fillStyle = 'rgba(179, 184, 178, 0.45)'; g.fillRect(51.2, 35, 5.6, 3.2);
+  g.fillStyle = '#040606'; g.beginPath(); g.ellipse(54, 23, 13.1, 14.3, 0, 0, Math.PI * 2); g.fill();
+  const headGradient = g.createLinearGradient(43, 11, 65, 35); headGradient.addColorStop(0, headRatio > 0.65 ? '#d0d4cf' : headColor); headGradient.addColorStop(0.52, headColor); headGradient.addColorStop(1, '#3e4646');
+  g.fillStyle = headGradient; g.beginPath(); g.ellipse(54, 23, 10.5, 11.6, 0, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = 'rgba(2, 4, 5, 0.88)'; g.lineWidth = 1.5; g.stroke();
+  g.save(); g.beginPath(); g.ellipse(54, 23, 10.3, 11.3, 0, 0, Math.PI * 2); g.clip();
+  g.fillStyle = 'rgba(20, 26, 27, 0.78)'; g.beginPath(); g.moveTo(44.2, 21.4); g.quadraticCurveTo(54, 17.8, 63.8, 21.4); g.lineTo(62.2, 26.4); g.quadraticCurveTo(54, 23.3, 45.8, 26.4); g.closePath(); g.fill();
+  g.fillStyle = 'rgba(7, 10, 11, 0.92)'; g.beginPath(); g.ellipse(54, 31.6, 9.5, 4.4, 0, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = 'rgba(232, 236, 230, 0.22)'; g.lineWidth = 0.75; g.beginPath(); g.moveTo(46.2, 20.2); g.quadraticCurveTo(54, 17.5, 61.8, 20.2); g.stroke();
+  g.fillStyle = 'rgba(223, 229, 224, 0.62)'; g.fillRect(47.3, 23.6, 4.2, 0.75); g.fillRect(56.5, 23.6, 4.2, 0.75);
+  g.strokeStyle = 'rgba(4, 6, 7, 0.72)'; g.lineWidth = 0.9; g.beginPath(); g.moveTo(54, 17.7); g.lineTo(54, 34.2); g.stroke();
+  if (headRatio < 0.72) {
+    const alpha = clamp((0.72 - headRatio) * 1.5, 0.26, 0.82);
+    g.fillStyle = 'rgba(131, 42, 36, ' + alpha.toFixed(2) + ')'; g.beginPath(); g.ellipse(59.2, 19.3, 4.4, 6.2, 0.35, 0, Math.PI * 2); g.fill(); g.beginPath(); g.ellipse(50.2, 29.1, 3.5, 3.2, -0.3, 0, Math.PI * 2); g.fill();
+  }
+  if (headRatio < 0.34) { g.strokeStyle = '#2a0b0a'; g.lineWidth = 1.6; g.beginPath(); g.moveTo(57.2, 12.8); g.lineTo(55.4, 18.6); g.lineTo(58.1, 21.2); g.lineTo(56.2, 26.3); g.stroke(); }
+  g.restore();
+
   if (S.aimPart !== 'any' && unit.state === 'active') {
-    const centers = { head: [54, 25], torso: [54, 59], larm: [30, 73], rarm: [78, 73], lleg: [41, 114], rleg: [67, 114] }, center = centers[S.aimPart];
-    g.strokeStyle = 'rgba(222, 181, 105, 0.9)'; g.lineWidth = 1.4; g.setLineDash([3, 2]); g.beginPath(); g.arc(center[0], center[1], 10.5, 0, Math.PI * 2); g.stroke(); g.setLineDash([]);
-    g.beginPath(); g.moveTo(center[0] - 14, center[1]); g.lineTo(center[0] - 9, center[1]); g.moveTo(center[0] + 9, center[1]); g.lineTo(center[0] + 14, center[1]); g.moveTo(center[0], center[1] - 14); g.lineTo(center[0], center[1] - 9); g.moveTo(center[0], center[1] + 9); g.lineTo(center[0], center[1] + 14); g.stroke();
+    const centers = { head: [54, 23], torso: [54, 57], larm: [31.4, 72], rarm: [76.6, 72], lleg: [41.7, 113], rleg: [66.3, 113] };
+    const radii = { head: 11.8, torso: 16, larm: 8.5, rarm: 8.5, lleg: 9, rleg: 9 };
+    const center = centers[S.aimPart], radius = radii[S.aimPart];
+    g.save(); g.translate(center[0], center[1]); g.strokeStyle = 'rgba(242, 240, 232, 0.94)'; g.lineWidth = 1.15; g.shadowColor = 'rgba(231, 235, 228, 0.72)'; g.shadowBlur = 5;
+    for (let quarter = 0; quarter < 4; quarter += 1) { g.beginPath(); g.arc(0, 0, radius, quarter * Math.PI * 0.5 + 0.24, quarter * Math.PI * 0.5 + 1.04); g.stroke(); }
+    g.beginPath(); g.moveTo(-radius - 5, 0); g.lineTo(-radius - 1.5, 0); g.moveTo(radius + 1.5, 0); g.lineTo(radius + 5, 0); g.moveTo(0, -radius - 5); g.lineTo(0, -radius - 1.5); g.moveTo(0, radius + 1.5); g.lineTo(0, radius + 5); g.stroke();
+    g.shadowBlur = 0; g.fillStyle = '#f4f1e8'; g.beginPath(); g.arc(0, 0, 1.15, 0, Math.PI * 2); g.fill(); g.restore();
   }
 }
 
@@ -519,7 +678,8 @@ function updateTopUi() {
   $('pauseBtn').textContent = S.paused ? '▶' : 'II'; $('pauseBtn').classList.toggle('active', S.paused);
   $('pauseBtn').title = t('hud.pauseAria'); $('speedBtn').title = t('hud.speedAria'); $('inventoryBtn').title = t('hud.inventoryAria'); $('settingsBtn').title = t('hud.settingsAria'); $('helpBtn').title = t('hud.helpAria');
   const activeBandits = S.units.filter(function activeBandit(unit) { return unit.faction === 'bandits' && unit.state === 'active'; }).length;
-  const mission = activeBandits > 0 ? t('hud.missionSurvive') : t('hud.missionQuiet');
+  const objective = getActiveObjective(getHero());
+  const mission = objective ? (objective.kind === 'relay' ? t('story.obj.relay', { index: objective.index, total: objective.total }) : t('story.obj.beacon')) : t('story.obj.free');
   $('missionLabel').textContent = t('hud.mission'); $('missionText').textContent = mission; $('threatText').textContent = t('hud.threat', { count: activeBandits }); $('threatText').classList.toggle('danger', activeBandits > 0);
   $('coordText').textContent = t('hud.coord', { x: String(Math.round(clamp(S.pointer.worldX, 0, WORLD.w))).padStart(4, '0'), y: String(Math.round(clamp(S.pointer.worldY, 0, WORLD.h))).padStart(4, '0') });
 }
@@ -548,7 +708,8 @@ function updateInspector() {
     return;
   }
   const weight = getCarryWeight(unit), limit = getCarryLimit(unit), bleed = getTotalBleed(unit), spareWeapons = unit.inventory.weapons.length, spareArmors = unit.inventory.armors.length;
-  const version = [S.settings.lang, unit.id, unit.state, unit.order ? unit.order.type : '', PARTS.map(function partCode(part) { const info = unit.parts[part]; return Math.round(info.hp) + '/' + info.severed + '/' + info.fractured; }).join(','), Math.round(unit.blood * 10), Math.round(unit.hunger * 10), weight.toFixed(1), limit, unit.weapon, unit.armor, unit.inventory.food, unit.inventory.medkit, unit.inventory.scrap, unit.inventory.cloth || 0, unit.inventory.parts || 0, spareWeapons, spareArmors, S.aimPart, unit.carriedCorpseId || '', unit.comaTimer > 0 ? Math.ceil(unit.comaTimer) : 0, bleed.toFixed(1)].join('|');
+  const levelInfo = getLevelInfo(unit), progressData = ensureProgression(unit), pendingPoints = progressData.skillPoints;
+  const version = [S.settings.lang, unit.id, unit.state, unit.order ? unit.order.type : '', PARTS.map(function partCode(part) { const info = unit.parts[part]; return Math.round(info.hp) + '/' + info.severed + '/' + info.fractured; }).join(','), Math.round(unit.blood * 10), Math.round(unit.hunger * 10), weight.toFixed(1), limit, unit.weapon, unit.armor, unit.inventory.food, unit.inventory.medkit, unit.inventory.scrap, unit.inventory.cloth || 0, unit.inventory.parts || 0, spareWeapons, spareArmors, S.aimPart, unit.carriedCorpseId || '', unit.comaTimer > 0 ? Math.ceil(unit.comaTimer) : 0, bleed.toFixed(1), levelInfo.level, levelInfo.xp, pendingPoints].join('|');
   if (version === S.ui.inspectorVersion) return; S.ui.inspectorVersion = version;
   let pillClass = '', pillText = getStatusLabel(unit);
   if (unit.state === 'coma' || unit.state === 'dead') pillClass = ' danger'; else if (bleed > 0.05 || weight > limit || unit.hunger < 25 || unit.parts.lleg.hp <= 0 || unit.parts.rleg.hp <= 0) pillClass = ' warn';
@@ -574,6 +735,7 @@ function updateInspector() {
   const weapon = getWeapon(unit), armor = getArmor(unit), aimLabel = S.aimPart === 'any' ? t('insp.aimRandom') : t(PART_INFO[S.aimPart].labelKey).toUpperCase();
   inspector.innerHTML =
     '<div class="inspector-head"><div><p class="eyebrow">' + escapeHtml(t('insp.eyebrow', { role: t('role.' + unit.role) })) + '</p><h2>' + escapeHtml(unitName(unit)) + '</h2></div><span class="state-pill' + pillClass + '">' + escapeHtml(pillText) + '</span></div>' +
+    '<button class="inspector-progress" type="button" data-open-progression title="' + escapeHtml(t('prog.openHint')) + '"><span class="ip-level"><small>' + escapeHtml(t('prog.levelShort')) + '</small><b>' + levelInfo.level + '</b></span><span class="ip-track"><i style="width:' + levelInfo.percent.toFixed(1) + '%"></i></span><span class="ip-xp">' + (levelInfo.max ? 'MAX' : levelInfo.xp + '/' + levelInfo.next) + '</span><span class="ip-points' + (pendingPoints > 0 ? ' has-points' : '') + '">' + escapeHtml(t('prog.pointsBadge', { points: pendingPoints })) + '</span></button>' +
     '<div class="body-layout"><canvas id="bodyDiagram" class="body-diagram" width="216" height="332" aria-label="' + escapeHtml(t('insp.bodyAria')) + '"></canvas><div class="parts-list">' + partRows + '</div></div>' +
     '<div class="vital-row"><div class="vital blood"><div class="vital-label"><span>' + escapeHtml(t('insp.blood')) + '</span><b>' + Math.round(unit.blood) + '</b></div><div class="meter"><i style="width:' + clamp(unit.blood, 0, 100).toFixed(1) + '%"></i></div></div><div class="vital hunger"><div class="vital-label"><span>' + escapeHtml(t('insp.hunger')) + '</span><b>' + Math.round(unit.hunger) + '</b></div><div class="meter"><i style="width:' + clamp(unit.hunger, 0, 100).toFixed(1) + '%"></i></div></div><div class="vital weight' + (weight > limit ? ' over' : '') + '"><div class="vital-label"><span>' + escapeHtml(t('insp.weight')) + '</span><b>' + weight.toFixed(1) + '</b></div><div class="meter"><i style="width:' + clamp(weight / limit, 0, 1) * 100 + '%"></i></div></div></div>' +
     '<div class="equipment-line"><span>' + escapeHtml(t('insp.weapon')) + '<b title="' + escapeHtml(t(weapon.noteKey)) + '">' + escapeHtml(t(weapon.nameKey)) + '</b></span><span>' + escapeHtml(t('insp.armor')) + '<b title="' + escapeHtml(t(armor.noteKey)) + '">' + escapeHtml(t(armor.nameKey)) + '</b></span></div>' +
@@ -606,6 +768,7 @@ function updateLogUi() {
 export function updateUI() {
   if (S.mode !== 'game' || !inspector) return;
   if (S.gameEnded && endModal.hidden) { if (S.inventoryOpen) closeInventory(); closeLoot(); showEndModal(); }
+  else if (S.ui.storyModalPending && endModal.hidden) { if (S.inventoryOpen) closeInventory(); closeLoot(); showStoryEndModal(); }
   updateTopUi(); updateSquadDock(); updateInspector(); updateLootUi(); updateLogUi(); updateInventoryUi(); updatePauseUi(); tickToast(0);
 }
 

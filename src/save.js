@@ -2,18 +2,19 @@
 import { S, emptyInventory } from './state.js';
 import { WORLD, SAVE_KEY, SETTINGS_KEY, VALID_LANGS, VALID_THEMES, PARTS } from './config.js';
 import { replaceArray } from './utils.js';
+import { ensureProgression } from './progression.js';
 
 export function loadSettings() {
   try {
     const raw = window.localStorage.getItem(SETTINGS_KEY);
-    if (!raw) return { lang: 'ru', theme: 'rust' };
+    if (!raw) return { lang: 'ru', theme: VALID_THEMES[0] };
     const parsed = JSON.parse(raw);
     return {
       lang: VALID_LANGS.includes(parsed.lang) ? parsed.lang : 'ru',
-      theme: VALID_THEMES.includes(parsed.theme) ? parsed.theme : 'rust'
+      theme: VALID_THEMES[0]
     };
   } catch (error) {
-    return { lang: 'ru', theme: 'rust' };
+    return { lang: 'ru', theme: VALID_THEMES[0] };
   }
 }
 
@@ -86,7 +87,10 @@ export function writeSave() {
 
 export function applySaveData(data) {
   if (!data) return false;
-  replaceArray(S.units, data.units || []);
+  const savedUnits = data.units || [];
+  const keptPlayer = savedUnits.find(function mainHero(unit) { return unit.faction === 'player' && unit.id === 'p_kai'; }) || savedUnits.find(function firstPlayer(unit) { return unit.faction === 'player'; });
+  replaceArray(S.units, savedUnits.filter(function keepSingleHero(unit) { return unit.faction !== 'player' || unit === keptPlayer; }));
+  if (keptPlayer) ensureProgression(keptPlayer);
   S.units.forEach(function normalizeUnit(unit) {
     unit.inventory = Object.assign(emptyInventory(), unit.inventory || {});
     if (!Array.isArray(unit.inventory.weapons)) unit.inventory.weapons = [];
@@ -115,14 +119,16 @@ export function applySaveData(data) {
     if (S.squads[key].morale === undefined) S.squads[key].morale = 100;
     if (S.squads[key].brokenUntil === undefined) S.squads[key].brokenUntil = 0;
   });
+  if (keptPlayer) S.squads.player = { id: 'player', faction: 'player', memberIds: [keptPlayer.id] };
   S.simTime = data.simTime || 0;
   S.nextId = data.nextId || 1;
   S.gameEnded = !!data.gameEnded;
   S.worldClearedAnnounced = !!data.worldClearedAnnounced;
   S.aimPart = data.aimPart || 'any';
   S.selection.length = 0;
-  (data.selection || []).forEach(function addSelected(id) { S.selection.push(id); });
-  S.focusPlayerId = data.focusPlayerId || null;
+  (data.selection || []).forEach(function addSelected(id) { if (S.selection.indexOf(id) === -1 && S.units.some(function exists(unit) { return unit.id === id; })) S.selection.push(id); });
+  if (!S.selection.length && keptPlayer && keptPlayer.state === 'active') S.selection.push(keptPlayer.id);
+  S.focusPlayerId = keptPlayer ? keptPlayer.id : (data.focusPlayerId || null);
   S.focusTarget = null;
   S.hovered = null;
   S.activeLoot = data.activeLoot || null;

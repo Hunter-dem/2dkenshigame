@@ -4,6 +4,7 @@ import { ITEM_INFO, WEAPONS, ARMORS, PARTS, BASE_CARRY_LIMIT, WORLD } from './co
 import { distance } from './utils.js';
 import { t } from './i18n.js';
 import { pushLog, showToast, addFloater, spawnDustPuff } from './fx.js';
+import { getSkillRank, grantXP } from './progression.js';
 
 export function getCorpseWeight(unit) {
   let weight = 38;
@@ -48,14 +49,15 @@ export function getCarryWeight(unit) {
 }
 
 export function getCarryLimit(unit) {
-  return BASE_CARRY_LIMIT + (unit.role === 'brute' ? 8 : 0);
+  return BASE_CARRY_LIMIT + (unit.role === 'brute' ? 8 : 0) + getSkillRank(unit, 'beastOfBurden') * 5;
 }
 
 export function getWeightSpeedFactor(unit) {
   const limit = getCarryLimit(unit);
   const over = getCarryWeight(unit) - limit;
   if (over <= 0) return 1;
-  return Math.max(0.38, Math.min(1, 1 - (over / (limit * 1.55)) * 0.62));
+  const penalty = 0.62 * (1 - getSkillRank(unit, 'beastOfBurden') * 0.12);
+  return Math.max(0.38, Math.min(1, 1 - (over / (limit * 1.55)) * penalty));
 }
 
 export function dropCarriedCorpse(unit) {
@@ -243,6 +245,7 @@ export function takeLootEntry(source, taker, key, quiet) {
     takenLabel = t(ARMORS[armorId].nameKey);
   }
   if (source.kind === 'container') source.depleted = getLootEntries(source).length === 0;
+  if (takenLabel) grantXP(taker, partsKey[0] === 'item' ? 3 : 10, 'loot');
   if (!quiet && takenLabel) addFloater(taker.x, taker.y - 26, 'float.lootItem', { item: takenLabel.toUpperCase() }, '#c5ad77', 9);
   S.ui.lootVersion = '';
   return true;

@@ -315,7 +315,6 @@ function onKeyDown(event) {
   else if (code === 'KeyC') S.actions.handleCommand('carry');
   else if (code === 'KeyF') focusCameraOnSelection();
   else if (code === 'Digit1') { setSelection(['p_kai'], true); S.focusTarget = null; }
-  else if (code === 'Digit2') { setSelection(['p_nira'], true); S.focusTarget = null; }
 }
 
 function onKeyUp(event) { keys[event.code] = false; }

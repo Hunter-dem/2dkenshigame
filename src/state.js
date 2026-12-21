@@ -69,7 +69,7 @@ export const S = {
   keys: Object.create(null),
   settings: {
     lang: 'ru',
-    theme: 'rust'
+    theme: 'black'
   },
   actions: {},
   save: {
@@ -89,6 +89,9 @@ export const S = {
     lastMinimapUpdate: 0,
     menuVersion: '',
     inventoryVersion: '',
+    inventoryView: 'bag',
+    storyModalPending: false,
+    endMode: '',
     minimapDragging: false
   },
   runtime: {

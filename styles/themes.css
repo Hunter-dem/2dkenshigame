@@ -1,316 +1,119 @@
-/* Три переключаемых визуальных режима интерфейса */
-
-body[data-theme="rust"] {
-  --ink: #0d0c0a;
-  --coal: #17130f;
-  --panel: rgba(20, 17, 13, 0.92);
-  --panel-solid: #17130f;
-  --ash: #bdb19a;
-  --bone: #e0d0ad;
-  --dim: #938775;
-  --line: rgba(174, 143, 88, 0.3);
-  --line-strong: rgba(200, 163, 96, 0.56);
-  --ochre: #ad8749;
-  --ochre-soft: #d0a663;
-  --rust: #945035;
-  --rust-dark: #5d2e22;
-  --menu-bg: #100d0b;
-  --menu-panel: rgba(17, 14, 11, 0.91);
+/* Единый чёрный стиль «Чёрный пепел»: уголь, пепел, кость и холодная сталь. */
+body[data-theme="black"] {
+  --ink: #000000;
+  --coal: #080808;
+  --panel: rgba(7, 7, 7, 0.94);
+  --panel-soft: rgba(8, 8, 8, 0.82);
+  --panel-solid: #090909;
+  --ash: #c8c8c2;
+  --bone: #f2f0ea;
+  --dim: #a2a29c;
+  --line: rgba(236, 236, 229, 0.15);
+  --line-strong: rgba(236, 236, 229, 0.4);
+  --ochre: #8f9492;
+  --ochre-soft: #dfe2dc;
+  --rust: #303232;
+  --rust-dark: #171818;
+  --blood: #9e4038;
+  --blood-dark: #561f1b;
+  --olive: #9a9d94;
+  --menu-bg: #000000;
+  --menu-panel: rgba(6, 6, 6, 0.92);
+  --menu-haze: rgba(167, 174, 172, 0.075);
+  --menu-glow: rgba(232, 234, 228, 0.04);
+  --menu-grid: rgba(230, 232, 226, 0.028);
 }
 
-/* Тема 2: темно-оливковый полевой радар */
-body[data-theme="radar"] {
-  --ink: #080d0a;
-  --coal: #0f1812;
-  --panel: rgba(15, 25, 19, 0.94);
-  --panel-solid: #0f1812;
-  --ash: #b9c8ae;
-  --bone: #e2ead0;
-  --dim: #8ca087;
-  --line: rgba(155, 188, 137, 0.32);
-  --line-strong: rgba(184, 218, 156, 0.68);
-  --ochre: #8eae72;
-  --ochre-soft: #c3dca2;
-  --rust: #56745f;
-  --rust-dark: #2c4437;
-  --blood: #a04e42;
-  --blood-dark: #5d2925;
-  --olive: #839c72;
-  --menu-bg: #080d0a;
-  --menu-panel: rgba(13, 23, 17, 0.93);
-}
-
-body[data-theme="radar"] .panel {
-  border-color: var(--line);
-  border-radius: 0;
-  background:
-    linear-gradient(rgba(160, 194, 140, 0.035) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(160, 194, 140, 0.035) 1px, transparent 1px),
-    repeating-linear-gradient(0deg, rgba(206, 231, 180, 0.018) 0 1px, transparent 1px 4px),
-    var(--panel);
-  background-size: 20px 20px, 20px 20px, auto, auto;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.62), 0 12px 28px rgba(0, 0, 0, 0.32);
-  clip-path: none;
-}
-
-body[data-theme="radar"] .panel::before {
-  top: -1px;
-  left: -1px;
-  width: 26px;
-  height: 3px;
-  background: var(--ochre-soft);
-}
-
-body[data-theme="radar"] .panel::after {
-  right: -1px;
-  bottom: -1px;
-  width: 18px;
-  height: 2px;
-  background: var(--ochre);
-}
-
-body[data-theme="radar"] .game-layer::before {
-  position: absolute;
-  z-index: 0;
-  inset: 0;
-  content: "";
-  pointer-events: none;
-  background-image:
-    linear-gradient(rgba(173, 207, 150, 0.055) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(173, 207, 150, 0.055) 1px, transparent 1px);
-  background-size: 44px 44px;
-  mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0.7), transparent 28%, transparent 72%, rgba(0, 0, 0, 0.7));
-}
-
-body[data-theme="radar"] .brand-sigil {
-  border-radius: 50%;
-  background: radial-gradient(circle, transparent 0 27%, var(--ochre) 29% 32%, transparent 34% 50%, var(--ochre) 52% 56%, transparent 58%);
-  clip-path: none;
-}
-
-body[data-theme="radar"] .brand-sigil::before,
-body[data-theme="radar"] .brand-sigil::after {
-  opacity: 0.8;
-}
-
-body[data-theme="radar"] .brand-sigil span {
-  top: 15px;
-  left: 15px;
-  width: 5px;
-  height: 5px;
-  background: var(--ochre-soft);
-}
-
-body[data-theme="radar"] .mission-label,
-body[data-theme="radar"] .squad-card.selected {
-  border-color: var(--ochre);
-  background: rgba(79, 108, 85, 0.3);
-  color: var(--bone);
-}
-
-body[data-theme="radar"] .brand-panel h1,
-body[data-theme="radar"] .mission-strip strong,
-body[data-theme="radar"] .inspector-head h2,
-body[data-theme="radar"] .loot-head h2 {
-  letter-spacing: 0.095em;
-}
-
-body[data-theme="radar"] .squad-card {
-  border-left-color: var(--ochre);
-  border-radius: 0;
-  background: linear-gradient(100deg, rgba(17, 29, 22, 0.96), rgba(12, 20, 15, 0.9));
-  clip-path: none;
-}
-
-body[data-theme="radar"] .squad-card.selected {
-  border-color: var(--ochre-soft);
-  border-left-color: var(--ochre-soft);
-  background: linear-gradient(100deg, rgba(44, 67, 51, 0.96), rgba(18, 29, 22, 0.92));
-}
-
-body[data-theme="radar"] .squad-portrait {
-  border-color: var(--line-strong);
-  background: repeating-linear-gradient(0deg, rgba(164, 198, 140, 0.06) 0 1px, transparent 1px 4px), rgba(8, 15, 11, 0.72);
-}
-
-body[data-theme="radar"] .cmd-btn,
-body[data-theme="radar"] .loot-row,
-body[data-theme="radar"] .vital,
-body[data-theme="radar"] .aim-btn,
-body[data-theme="radar"] .inv-chip {
-  border-color: rgba(166, 199, 143, 0.26);
-  background: rgba(8, 15, 11, 0.46);
-}
-
-body[data-theme="radar"] .cmd-btn:hover:not(:disabled),
-body[data-theme="radar"] .cmd-btn.active,
-body[data-theme="radar"] .aim-btn.active {
-  border-color: var(--ochre-soft);
-  background: rgba(83, 116, 87, 0.32);
-  color: var(--bone);
-}
-
-body[data-theme="radar"] .event-log li {
-  border-left-color: var(--ochre);
-  background: linear-gradient(90deg, rgba(10, 20, 14, 0.86), rgba(10, 20, 14, 0.4) 78%, transparent);
-  color: #c6d5ba;
-}
-
-body[data-theme="radar"] .minimap-legend .dot.ally { background: #d1e2a9; }
-body[data-theme="radar"] .minimap-legend .dot.enemy { background: #bd6659; }
-body[data-theme="radar"] .minimap-legend .dot.structure { background: #8eae72; }
-
-/* Тема 3: выжженный минимум — полупрозрачный компактный HUD */
+/* Старые значения из localStorage и отладочных вызовов ведут в тот же стиль. */
+body[data-theme="rust"],
+body[data-theme="radar"],
 body[data-theme="ash"] {
-  --ink: #120f0c;
-  --coal: #1a1511;
-  --panel: rgba(19, 15, 12, 0.58);
-  --panel-solid: #1a1511;
-  --ash: #c0b39c;
-  --bone: #ead9b5;
-  --dim: #a19380;
-  --line: rgba(196, 164, 111, 0.13);
-  --line-strong: rgba(214, 179, 119, 0.4);
-  --ochre: #b59158;
-  --ochre-soft: #dab87c;
-  --rust: #84513a;
-  --rust-dark: #4c3025;
-  --menu-bg: #120f0c;
-  --menu-panel: rgba(20, 16, 12, 0.68);
+  --ink: #000000;
+  --coal: #080808;
+  --panel: rgba(7, 7, 7, 0.94);
+  --panel-soft: rgba(8, 8, 8, 0.82);
+  --panel-solid: #090909;
+  --ash: #c8c8c2;
+  --bone: #f2f0ea;
+  --dim: #a2a29c;
+  --line: rgba(236, 236, 229, 0.15);
+  --line-strong: rgba(236, 236, 229, 0.4);
+  --ochre: #8f9492;
+  --ochre-soft: #dfe2dc;
+  --rust: #303232;
+  --rust-dark: #171818;
+  --blood: #9e4038;
+  --blood-dark: #561f1b;
+  --olive: #9a9d94;
+  --menu-bg: #000000;
+  --menu-panel: rgba(6, 6, 6, 0.92);
+  --menu-haze: rgba(167, 174, 172, 0.075);
+  --menu-glow: rgba(232, 234, 228, 0.04);
+  --menu-grid: rgba(230, 232, 226, 0.028);
 }
 
-body[data-theme="ash"] .panel {
-  border-color: rgba(213, 179, 119, 0.11);
-  background: linear-gradient(180deg, rgba(22, 18, 14, 0.66), rgba(15, 12, 10, 0.5));
-  box-shadow: none;
-  clip-path: none;
-  backdrop-filter: blur(3px);
+/* В едином стиле убираем тёплые медные заливки у ключевых элементов. */
+.menu-action.primary {
+  background:
+    linear-gradient(100deg, #272929, #121313 62%, rgba(5, 5, 5, 0.94));
+  box-shadow: 0 16px 44px rgba(0, 0, 0, 0.5), inset 0 0 42px rgba(231, 234, 228, 0.035);
 }
 
-body[data-theme="ash"] .panel::before,
-body[data-theme="ash"] .panel::after {
-  display: none;
+.menu-action:hover:not(:disabled) {
+  background: linear-gradient(100deg, #343737, #151616 70%, rgba(5, 5, 5, 0.95));
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.54), 0 0 26px rgba(225, 229, 223, 0.07);
 }
 
-body[data-theme="ash"] .brand-panel {
-  min-width: 0;
-  padding: 8px 14px 8px 11px;
-  border-left: 2px solid var(--ochre);
+.menu-action::after {
+  background: linear-gradient(90deg, rgba(225, 229, 224, 0.07), transparent);
 }
 
-body[data-theme="ash"] .brand-sigil,
-body[data-theme="ash"] .brand-panel .eyebrow {
-  display: none;
+.segmented-btn:hover,
+.segmented-btn.active,
+.icon-btn:hover,
+.icon-btn.active,
+.aim-btn.active,
+.squad-card.selected,
+.inv-unit-tab.active,
+.inv-unit-tab:hover {
+  background: linear-gradient(110deg, #2d3030, #151616);
 }
 
-body[data-theme="ash"] .brand-panel h1 {
-  font-size: clamp(18px, 1.45vw, 22px);
+.rough-btn,
+.loot-action,
+.loot-take,
+.inv-small-btn,
+.inv-secondary-btn,
+.craft-btn {
+  background: linear-gradient(180deg, #303232, #181919);
 }
 
-body[data-theme="ash"] .mission-strip {
-  border: 0;
-  background: rgba(15, 12, 10, 0.46);
-  backdrop-filter: blur(3px);
+.rough-btn:hover,
+.loot-action:hover,
+.loot-take:hover,
+.inv-small-btn:hover,
+.inv-secondary-btn:hover,
+.craft-btn:hover:not(:disabled) {
+  background: linear-gradient(180deg, #3c4040, #202222);
 }
 
-body[data-theme="ash"] .mission-label {
-  background: transparent;
-  color: var(--ochre-soft);
+.recipe-card.can-craft {
+  background: linear-gradient(120deg, rgba(49, 52, 52, 0.78), rgba(6, 6, 6, 0.56));
+  box-shadow: inset 3px 0 0 var(--ochre-soft);
 }
 
-body[data-theme="ash"] .resource-strip,
-body[data-theme="ash"] .time-strip {
-  min-height: 39px;
+.brand-sigil,
+.menu-sigil,
+.squad-portrait,
+.inv-glyph {
+  background: linear-gradient(145deg, #343737, rgba(5, 5, 5, 0.86));
 }
 
-body[data-theme="ash"] .squad-card {
-  border-color: transparent;
-  border-left: 2px solid rgba(213, 179, 119, 0.36);
-  background: rgba(17, 14, 11, 0.62);
-  box-shadow: none;
-  clip-path: none;
-  backdrop-filter: blur(3px);
+.mission-label {
+  background: #2a2c2c;
+  color: var(--bone);
 }
 
-body[data-theme="ash"] .squad-card.selected {
-  border-color: rgba(218, 184, 124, 0.35);
-  border-left-color: var(--ochre-soft);
-  background: rgba(48, 36, 26, 0.72);
+.body-diagram {
+  filter: grayscale(0.3) saturate(0.55);
 }
-
-body[data-theme="ash"] .squad-portrait {
-  border-color: rgba(218, 184, 124, 0.18);
-  background: rgba(10, 8, 7, 0.42);
-}
-
-body[data-theme="ash"] .event-log li {
-  border-left-width: 1px;
-  background: rgba(13, 11, 9, 0.54);
-}
-
-body[data-theme="ash"] .command-bar {
-  padding: 6px 8px 5px;
-  background: rgba(16, 13, 11, 0.62);
-}
-
-body[data-theme="ash"] .cmd-btn {
-  height: 42px;
-  border-color: transparent;
-  border-bottom-color: rgba(213, 179, 119, 0.14);
-  background: rgba(17, 14, 11, 0.44);
-}
-
-body[data-theme="ash"] .cmd-btn:hover:not(:disabled),
-body[data-theme="ash"] .cmd-btn.active {
-  border-bottom-color: var(--ochre-soft);
-  background: rgba(94, 65, 40, 0.36);
-}
-
-body[data-theme="ash"] .command-hint {
-  margin-top: 4px;
-  color: #bcae96;
-}
-
-body[data-theme="ash"] .inspector {
-  width: 296px;
-  padding: 12px 13px 10px;
-}
-
-body[data-theme="ash"] .body-layout {
-  grid-template-columns: 104px minmax(0, 1fr);
-  gap: 9px;
-}
-
-body[data-theme="ash"] .body-diagram {
-  width: 104px;
-  height: 160px;
-}
-
-body[data-theme="ash"] .loot-panel {
-  background: rgba(17, 14, 11, 0.9);
-  backdrop-filter: blur(6px);
-}
-
-body[data-theme="ash"] .minimap-panel {
-  background: rgba(15, 12, 10, 0.56);
-}
-
-body[data-theme="ash"] .modal {
-  background: rgba(18, 14, 11, 0.94);
-}
-
-@media (max-width: 680px) {
-  body[data-theme="ash"] .inspector {
-    width: min(250px, calc(100vw - 14px));
-  }
-
-  body[data-theme="ash"] .body-layout {
-    grid-template-columns: 86px minmax(0, 1fr);
-  }
-
-  body[data-theme="ash"] .body-diagram {
-    width: 86px;
-    height: 132px;
-  }
-}
-

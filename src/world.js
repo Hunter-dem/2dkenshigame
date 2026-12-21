@@ -317,13 +317,13 @@ function drawDryChannel(g, points, width) {
     const midY = (previous[1] + current[1]) * 0.5 + Math.sin((i + 1) * 1.7) * 38;
     g.quadraticCurveTo(midX, midY, current[0], current[1]);
   }
-  g.strokeStyle = 'rgba(25, 20, 17, 0.2)';
+  g.strokeStyle = 'rgba(4, 6, 7, 0.24)';
   g.lineWidth = width;
   g.stroke();
-  g.strokeStyle = 'rgba(126, 92, 52, 0.11)';
+  g.strokeStyle = 'rgba(145, 148, 140, 0.065)';
   g.lineWidth = width * 0.56;
   g.stroke();
-  g.strokeStyle = 'rgba(20, 16, 13, 0.18)';
+  g.strokeStyle = 'rgba(3, 5, 6, 0.23)';
   g.lineWidth = 7;
   g.setLineDash([66, 47, 19, 61]);
   g.stroke();
@@ -337,13 +337,13 @@ function drawRoad(g, points) {
   g.beginPath();
   g.moveTo(points[0][0], points[0][1]);
   for (let i = 1; i < points.length; i += 1) g.lineTo(points[i][0], points[i][1]);
-  g.strokeStyle = 'rgba(25, 19, 14, 0.17)';
+  g.strokeStyle = 'rgba(4, 6, 7, 0.24)';
   g.lineWidth = 58;
   g.stroke();
-  g.strokeStyle = 'rgba(164, 121, 70, 0.075)';
+  g.strokeStyle = 'rgba(155, 156, 145, 0.052)';
   g.lineWidth = 34;
   g.stroke();
-  g.strokeStyle = 'rgba(22, 17, 13, 0.19)';
+  g.strokeStyle = 'rgba(3, 5, 6, 0.22)';
   g.lineWidth = 3;
   g.setLineDash([17, 13]);
   g.stroke();
@@ -370,11 +370,11 @@ export function paintTerrain() {
   g.save();
   g.scale(WORLD.terrainScale, WORLD.terrainScale);
   const base = g.createLinearGradient(0, 0, WORLD.w, WORLD.h);
-  base.addColorStop(0, '#493829');
-  base.addColorStop(0.24, '#5c442e');
-  base.addColorStop(0.51, '#4d3929');
-  base.addColorStop(0.77, '#59402c');
-  base.addColorStop(1, '#3b2d23');
+  base.addColorStop(0, '#222323');
+  base.addColorStop(0.24, '#2d2c29');
+  base.addColorStop(0.51, '#242526');
+  base.addColorStop(0.77, '#2d2b28');
+  base.addColorStop(1, '#1b1d1e');
   g.fillStyle = base;
   g.fillRect(0, 0, WORLD.w, WORLD.h);
 
@@ -398,8 +398,8 @@ export function paintTerrain() {
     g.rotate(lr(-1, 1));
     g.scale(1, lr(0.34, 0.82));
     const blot = g.createRadialGradient(0, 0, 0, 0, 0, radius);
-    blot.addColorStop(0, dark ? 'rgba(20, 16, 13, ' + lr(0.06, 0.19) + ')' : 'rgba(165, 119, 66, ' + lr(0.035, 0.11) + ')');
-    blot.addColorStop(0.62, dark ? 'rgba(28, 21, 16, 0.065)' : 'rgba(150, 105, 58, 0.04)');
+    blot.addColorStop(0, dark ? 'rgba(4, 6, 7, ' + lr(0.09, 0.24) + ')' : 'rgba(150, 150, 137, ' + lr(0.025, 0.085) + ')');
+    blot.addColorStop(0.62, dark ? 'rgba(6, 8, 9, 0.08)' : 'rgba(132, 134, 125, 0.035)');
     blot.addColorStop(1, 'rgba(0, 0, 0, 0)');
     g.fillStyle = blot;
     g.beginPath();
@@ -419,11 +419,11 @@ export function paintTerrain() {
     g.beginPath();
     g.moveTo(x, y);
     g.bezierCurveTo(x + length * 0.28, y - lift, x + length * 0.68, y + lift * 0.8, x + length, y - lift * 0.2);
-    g.strokeStyle = 'rgba(177, 130, 73, ' + lr(0.022, 0.075) + ')';
+    g.strokeStyle = 'rgba(151, 151, 136, ' + lr(0.018, 0.06) + ')';
     g.lineWidth = width;
     g.stroke();
     g.translate(2, 6);
-    g.strokeStyle = 'rgba(19, 15, 12, ' + lr(0.045, 0.12) + ')';
+    g.strokeStyle = 'rgba(4, 6, 7, ' + lr(0.06, 0.15) + ')';
     g.lineWidth = Math.max(2, width * 0.55);
     g.stroke();
     g.restore();
@@ -441,8 +441,8 @@ export function paintTerrain() {
   for (let i = 0; i < noiseImage.data.length; i += 4) {
     const value = Math.floor(74 + grainRng() * 148);
     noiseImage.data[i] = value;
-    noiseImage.data[i + 1] = value - 6;
-    noiseImage.data[i + 2] = value - 18;
+    noiseImage.data[i + 1] = value - 2;
+    noiseImage.data[i + 2] = value - 6;
     noiseImage.data[i + 3] = 255;
   }
   noiseCtx.putImageData(noiseImage, 0, 0);
@@ -468,7 +468,7 @@ export function paintTerrain() {
       py += Math.sin(direction) * lr(4, 15);
       g.lineTo(px, py);
     }
-    g.strokeStyle = 'rgba(20, 16, 13, ' + lr(0.13, 0.34) + ')';
+    g.strokeStyle = 'rgba(4, 6, 7, ' + lr(0.14, 0.36) + ')';
     g.lineWidth = lr(0.7, 1.8);
     g.stroke();
   }
@@ -478,8 +478,8 @@ export function paintTerrain() {
     const y = lr(WORLD.h);
     const radius = lr(0.35, 1.8);
     g.fillStyle = localRng() < 0.55
-      ? 'rgba(24, 19, 15, ' + lr(0.12, 0.32) + ')'
-      : 'rgba(174, 132, 80, ' + lr(0.06, 0.17) + ')';
+      ? 'rgba(3, 5, 6, ' + lr(0.15, 0.35) + ')'
+      : 'rgba(170, 169, 154, ' + lr(0.05, 0.14) + ')';
     g.beginPath();
     g.ellipse(x, y, radius * lr(0.7, 1.8), radius, lr(0, Math.PI), 0, Math.PI * 2);
     g.fill();
@@ -489,7 +489,7 @@ export function paintTerrain() {
     const x = lr(WORLD.w);
     const y = lr(WORLD.h);
     const height = lr(5, 16);
-    g.strokeStyle = 'rgba(128, 102, 64, ' + lr(0.13, 0.34) + ')';
+    g.strokeStyle = 'rgba(138, 139, 126, ' + lr(0.11, 0.28) + ')';
     g.lineWidth = 1;
     for (let b = 0; b < 3; b += 1) {
       g.beginPath();
@@ -502,7 +502,7 @@ export function paintTerrain() {
   const burns = [[1969, 2267], [3225, 2080], [4455, 3050], [1385, 1335], [5180, 1420], [2775, 3535], [5480, 3480], [3700, 3460], [1040, 3460], [5480, 980]];
   burns.forEach(function addBurn(spot) {
     for (let i = 0; i < 11; i += 1) {
-      g.fillStyle = 'rgba(15, 12, 10, ' + lr(0.05, 0.15) + ')';
+      g.fillStyle = 'rgba(2, 3, 4, ' + lr(0.08, 0.2) + ')';
       g.beginPath();
       g.ellipse(spot[0] + lr(-64, 64), spot[1] + lr(-42, 42), lr(13, 38), lr(7, 22), lr(0, 3), 0, Math.PI * 2);
       g.fill();
@@ -525,7 +525,7 @@ export function paintTerrain() {
   for (let i = 0; i < 170; i += 1) bone(lr(WORLD.w), lr(WORLD.h), lr(8, 25), lr(0, Math.PI), lr(0.11, 0.32));
 
   g.save();
-  g.strokeStyle = 'rgba(210, 180, 126, 0.055)';
+  g.strokeStyle = 'rgba(203, 205, 191, 0.045)';
   g.lineWidth = 1;
   g.setLineDash([3, 11]);
   for (let x = 400; x < WORLD.w; x += 800) {

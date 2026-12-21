@@ -8,6 +8,7 @@ import { getCarryWeight, dropCarriedCorpse, closeLoot } from './items.js';
 import { getTotalBleed, isArmUsable, getUsableLegs, getUsableArms, isPartUsable, getAttackProfile, isTargetable } from './body.js';
 import { alertSquad, handleBanditCasualty, checkSquadCollapse } from './squads.js';
 import { addContainer, stainBlood } from './world.js';
+import { getSkillRank, grantXP } from './progression.js';
 
 function unitName(unit) {
   return t(unit.nameKey);
@@ -150,6 +151,11 @@ export function killUnit(unit, causeKey, source, details) {
   if (unit.faction === 'player') showToast('toast.death', { name: unitName(unit) }, 'danger');
   if (unit.id === S.activeLooterId) closeLoot();
   if (unit.faction === 'bandits') handleBanditCasualty(unit);
+  if (unit.faction === 'bandits' && source && source.faction === 'player' && source.state === 'active') {
+    const killXp = { leader: 75, brute: 50, raider: 36, scout: 28 }[unit.role] || 32;
+    grantXP(source, killXp, 'combat');
+    if (source.progression && source.progression.stats) source.progression.stats.kills += 1;
+  }
   S.units.forEach(function clearTarget(other) {
     if (other.order && other.order.type === 'attack' && other.order.targetId === unit.id) other.order = null;
     if (other.ai && other.ai.targetId === unit.id) other.ai.targetId = null;
@@ -165,7 +171,8 @@ export function applyDamage(target, part, rawDamage, source, weapon, meta) {
   const info = target.parts[part];
   const armor = getArmor(target);
   const armorValue = (armor.armor[part] || 0) * (1 - (weaponData.armorPierce || 0) * 0.55);
-  const dealt = Math.max(1, Math.round(rawDamage * (1 - armorValue)));
+  const ironHide = target.faction === 'player' ? 1 - getSkillRank(target, 'ironHide') * 0.06 : 1;
+  const dealt = Math.max(1, Math.round(rawDamage * (1 - armorValue) * ironHide));
   const wasUsable = isPartUsable(target, part);
   const beforeHp = info.hp;
 
@@ -183,6 +190,10 @@ export function applyDamage(target, part, rawDamage, source, weapon, meta) {
   if (armorValue > 0.2 && armor.id !== 'rags') spawnSparks(target.x + Math.cos(hitAngle) * 5, target.y + Math.sin(hitAngle) * 5, 3);
 
   const result = { dealt: dealt, part: part, severed: false, fractured: false, dead: false, armor: armorValue };
+  if (source && source.state === 'active' && source.faction === 'player' && target.faction === 'bandits') {
+    grantXP(source, Math.max(1, Math.round(dealt * 0.2)), 'combat');
+    if (source.progression && source.progression.stats) source.progression.stats.damageDealt += dealt;
+  }
 
   // Тревога срабатывает до возможной смерти, иначе группа не узнала бы о нападении.
   if (source && source.state === 'active' && target.faction === 'bandits') alertSquad(target.squadId, source, target);
@@ -195,13 +206,16 @@ export function applyDamage(target, part, rawDamage, source, weapon, meta) {
     }
   } else {
     const alreadyFractured = info.fractured;
+    const technique = source && source.faction === 'player' ? 1 + getSkillRank(source, 'butcher') * 0.28 : 1;
+    const severChance = (weaponData.sever || 0) * technique;
+    const fractureChance = (weaponData.fracture || 0) * technique;
     const severThreshold = -info.max * 0.28;
-    const forcefulSever = info.hp <= 0 && rnd() < (weaponData.sever || 0) * (alreadyFractured ? 1.75 : 1.35);
-    const catastrophic = info.hp <= severThreshold || (dealt >= info.max * 0.78 && rnd() < (weaponData.sever || 0) + 0.12);
+    const forcefulSever = info.hp <= 0 && rnd() < severChance * (alreadyFractured ? 1.75 : 1.35);
+    const catastrophic = info.hp <= severThreshold || (dealt >= info.max * 0.78 && rnd() < severChance + 0.12);
     if (!info.severed && (catastrophic || forcefulSever)) {
       result.severed = true;
       severLimb(target, part, source, 'hit');
-    } else if (info.hp <= 0 || (!alreadyFractured && wasUsable && rnd() < clamp((weaponData.fracture || 0) * (0.34 + dealt / info.max * 1.35), 0, 0.9))) {
+    } else if (info.hp <= 0 || (!alreadyFractured && wasUsable && rnd() < clamp(fractureChance * (0.34 + dealt / info.max * 1.35), 0, 0.9))) {
       if (info.hp <= 0 && !alreadyFractured) {
         result.fractured = true;
         fractureLimb(target, part);
@@ -268,14 +282,16 @@ export function useMedkit(user, target, quiet) {
   }
   user.inventory.medkit -= 1;
   user.useCooldown = 1.25;
+  const medicRank = getSkillRank(user, 'fieldMedic');
+  const healFactor = 0.17 * (1 + medicRank * 0.2);
   PARTS.forEach(function treatPart(part) {
     const info = target.parts[part];
     info.bleed = 0;
     if (!info.severed && (info.hp < info.max || info.fractured)) {
-      info.hp = Math.min(info.max, Math.max(info.hp, 0) + info.max * 0.17);
+      info.hp = Math.min(info.max, Math.max(info.hp, 0) + info.max * healFactor);
       if (info.fractured) {
         info.hp = Math.min(info.max, info.hp + 4);
-        info.fractureTimer = Math.max(0, info.fractureTimer - 12);
+        info.fractureTimer = Math.max(0, info.fractureTimer - 12 * (1 + medicRank * 0.2));
         if (info.fractureTimer <= 0 && info.hp > 0) {
           info.fractured = false;
           addFloater(target.x, target.y - 34, 'float.healedPart', null, '#c9b477', 11);
@@ -283,7 +299,7 @@ export function useMedkit(user, target, quiet) {
       }
     }
   });
-  target.blood = Math.min(100, target.blood + (target.state === 'coma' ? 32 : 24));
+  target.blood = Math.min(100, target.blood + (target.state === 'coma' ? 32 : 24) * (1 + medicRank * 0.15));
   target.hitFlash = 0;
   if (target.state === 'coma' && target.blood >= 16) {
     target.state = 'active';

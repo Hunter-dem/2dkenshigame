@@ -21,9 +21,7 @@ export const SETTINGS_KEY = 'ashes.settings.v2';
 export const AUTOSAVE_INTERVAL = 7;
 
 export const THEMES = Object.freeze([
-  { id: 'rust', nameKey: 'theme.rust.name', descKey: 'theme.rust.desc', swatches: ['#17130f', '#a17e43', '#8b482e'] },
-  { id: 'radar', nameKey: 'theme.radar.name', descKey: 'theme.radar.desc', swatches: ['#0e1611', '#a9c784', '#57745f'] },
-  { id: 'ash', nameKey: 'theme.ash.name', descKey: 'theme.ash.desc', swatches: ['#17120e', '#c1a06a', '#66533d'] }
+  { id: 'black', nameKey: 'theme.black.name', descKey: 'theme.black.desc', swatches: ['#000000', '#202020', '#e4e0d7'] }
 ]);
 
 export const LANGUAGES = Object.freeze([

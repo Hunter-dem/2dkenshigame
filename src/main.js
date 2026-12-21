@@ -17,6 +17,7 @@ import * as Renderer from './renderer.js';
 import * as Input from './input.js';
 import * as UI from './ui.js';
 import { getMoveSpeedFactor, getUsableLegs } from './body.js';
+import * as Progression from './progression.js';
 
 let lastFrameTime = 0;
 let accumulator = 0;
@@ -26,7 +27,7 @@ let lastSaveTime = 0;
 
 function applySettingsToDocument() {
   S.settings.lang = VALID_LANGS.includes(S.settings.lang) ? S.settings.lang : 'ru';
-  S.settings.theme = VALID_THEMES.includes(S.settings.theme) ? S.settings.theme : 'rust';
+  S.settings.theme = VALID_THEMES.includes(S.settings.theme) ? S.settings.theme : VALID_THEMES[0];
   setLanguage(S.settings.lang);
   document.body.dataset.lang = S.settings.lang;
   document.body.dataset.theme = S.settings.theme;
@@ -44,8 +45,9 @@ function resetTransientUi() {
   S.ui.logVersion = S.logs.length;
   S.ui.renderedLogVersion = -1;
   S.ui.inspectorVersion = ''; S.ui.lootVersion = ''; S.ui.squadVersion = ''; S.ui.resourceVersion = ''; S.ui.menuVersion = '';
-  S.ui.toast = null; S.ui.toastTimer = 0; S.ui.minimapDragging = false;
+  S.ui.toast = null; S.ui.toastTimer = 0; S.ui.minimapDragging = false; S.ui.inventoryView = 'bag';
   S.helpOpen = false; S.settingsOpen = false; S.inventoryOpen = false; S.helpWasPaused = false; S.settingsWasPaused = false; S.inventoryWasPaused = false;
+  S.ui.storyModalPending = false; S.ui.endMode = '';
   S.pointer.down = false; S.pointer.panning = false; S.pointer.selecting = false; S.pointer.moved = false; S.pointer.button = -1; S.pointer.inside = false; S.pointer.longPress = false;
   Object.keys(S.keys).forEach(function clearKey(code) { S.keys[code] = false; });
 }
@@ -62,7 +64,7 @@ export function newGame() {
   World.paintTerrain();
   S.decalReplay = false;
   initializeDust();
-  S.selection.push('p_kai', 'p_nira'); S.focusPlayerId = 'p_kai'; S.focusTarget = null; S.aimPart = 'any';
+  S.selection.push('p_kai'); S.focusPlayerId = 'p_kai'; S.focusTarget = null; S.aimPart = 'any';
   S.camera.zoom = 0.9; S.camera.x = START_POSITION.x; S.camera.y = START_POSITION.y;
   Renderer.clampCamera();
   UI.showGameLayer();
@@ -122,9 +124,11 @@ function togglePause() {
 function toggleSpeed() { if (S.mode === 'game') S.timeScale = S.timeScale === 1 ? 2 : 1; }
 
 function setTheme(themeId) {
-  if (!VALID_THEMES.includes(themeId) || S.settings.theme === themeId) return;
-  S.settings.theme = themeId; document.body.dataset.theme = themeId; SAVE.saveSettings(S.settings); UI.invalidateUI();
+  const unifiedTheme = VALID_THEMES[0];
+  if (S.settings.theme === unifiedTheme && document.body.dataset.theme === unifiedTheme) return unifiedTheme;
+  S.settings.theme = unifiedTheme; document.body.dataset.theme = unifiedTheme; SAVE.saveSettings(S.settings); UI.invalidateUI();
   if (S.mode === 'menu') UI.renderMenu(); else { UI.refreshSettingsIfOpen(); UI.updateUI(); }
+  return unifiedTheme;
 }
 
 function setLanguageAction(lang) {
@@ -152,8 +156,6 @@ function frame(now) {
   S.view.realTime += dt;
 
   if (S.mode === 'menu') {
-    Renderer.renderMenuAtmosphere(UI.getMenuCanvas(), S.view.realTime, S.settings.theme);
-    Renderer.renderMenuPreviewCard(UI.getPreviewCardCanvas(), S.view.realTime, S.settings.theme);
     accumulator = 0;
     window.requestAnimationFrame(frame);
     return;
@@ -200,7 +202,8 @@ function snapshotState() {
         weapon: unit.weapon, armor: unit.armor,
         inventory: { food: unit.inventory.food, medkit: unit.inventory.medkit, scrap: unit.inventory.scrap, cloth: unit.inventory.cloth || 0, parts: unit.inventory.parts || 0, weapons: unit.inventory.weapons.slice(), armors: unit.inventory.armors.slice() },
         parts: parts, order: unit.order ? JSON.parse(JSON.stringify(unit.order)) : null,
-        carriedCorpseId: unit.carriedCorpseId, carriedById: unit.carriedById, attackCd: unit.attackCd
+        carriedCorpseId: unit.carriedCorpseId, carriedById: unit.carriedById, attackCd: unit.attackCd,
+        progression: unit.progression ? JSON.parse(JSON.stringify(unit.progression)) : null
       };
     }),
     containers: S.containers.map(function containerSnapshot(container) { return { id: container.id, name: t(container.nameKey), type: container.type, x: container.x, y: container.y, depleted: container.depleted, entries: Items.getLootEntries(container).length }; }),
@@ -258,6 +261,11 @@ function buildDebugBridge() {
     heal: function healDebug(sourceId, targetId) { const ok = Combat.useMedkit(findUnit(sourceId), findUnit(targetId), false); UI.updateUI(); return ok; },
     eat: function eatDebug(unitId) { const ok = Combat.eatFood(findUnit(unitId), false); UI.updateUI(); return ok; },
     craft: function craftDebug(recipeId, unitId) { const ok = Crafting.craftRecipe(recipeId, findUnit(unitId || S.focusPlayerId)); UI.updateUI(); return ok; },
+    progress: function progressDebug(unitId) { const unit = findUnit(unitId || 'p_kai'); return unit ? Object.assign({ level: Progression.getLevelInfo(unit) }, JSON.parse(JSON.stringify(Progression.ensureProgression(unit)))) : null; },
+    grantXp: function grantXpDebug(amount, unitId) { const unit = findUnit(unitId || 'p_kai'); const gained = Progression.grantXP(unit, Number(amount) || 0, 'debug'); UI.updateUI(); return gained; },
+    upgradeSkill: function upgradeSkillDebug(skillId, unitId) { const ok = Progression.upgradeSkill(findUnit(unitId || 'p_kai'), skillId); UI.updateUI(); return ok; },
+    story: function storyDebug() { const hero = Progression.getHero(); return { objective: Progression.getActiveObjective(hero), nodes: Progression.getStoryNodes(hero) }; },
+    storyStep: function storyStepDebug() { Progression.updateProgression(); UI.updateUI(); return Progression.getActiveObjective(Progression.getHero()); },
     recipes: function recipesDebug() { return Crafting.RECIPES.map(function recipe(recipeItem) { return { id: recipeItem.id, cost: Object.assign({}, recipeItem.cost), output: Object.assign({}, recipeItem.output) }; }); },
     damage: function damageDebug(unitId, part, amount, sourceId, weaponId) { const target = findUnit(unitId), source = sourceId ? findUnit(sourceId) : null; if (!target || !PART_INFO[part]) return null; const result = Combat.applyDamage(target, part, amount, source, WEAPONS[weaponId] || WEAPONS.club, {}); UI.updateUI(); return result; },
     sever: function severDebug(unitId, part, sourceId) { const target = findUnit(unitId); if (!target || !LIMB_PARTS.includes(part)) return false; Combat.severLimb(target, part, sourceId ? findUnit(sourceId) : null, 'debug'); UI.updateUI(); return true; },
