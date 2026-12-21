@@ -20,6 +20,8 @@ export function breakSquadMorale(squadId) {
   squad.brokenUntil = S.simTime + SQUAD_BREAK_DURATION;
   squad.alertUntil = 0;
   squad.parleyUntil = 0;
+  squad.talkState = null;
+  squad.envoyId = null;
   squad.challengeUntil = 0;
   squad.targetId = null;
   survivors.forEach(function panicMember(member) {
@@ -63,6 +65,8 @@ export function alertSquad(squadId, target, source) {
   if (squad.brokenUntil > S.simTime) return;
   const already = squad.alertUntil > S.simTime;
   squad.parleyUntil = 0;
+  squad.talkState = null;
+  squad.envoyId = null;
   squad.challengeUntil = 0;
   squad.challengeCooldownUntil = Math.max(squad.challengeCooldownUntil || 0, S.simTime + 30);
   squad.alertUntil = Math.max(squad.alertUntil, S.simTime + 18);

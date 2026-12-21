@@ -3,13 +3,15 @@ import {
   S, findUnit, getLootSource, getWeapon, getArmor, activeSelectedUnits
 } from './state.js';
 import {
-  PARTS, LIMB_PARTS, PART_INFO, ITEM_INFO, WEAPONS, ARMORS, THEMES, LANGUAGES, WORLD
+  PARTS, LIMB_PARTS, PART_INFO, ITEM_INFO, WEAPONS, ARMORS, THEMES, LANGUAGES, WORLD,
+  OUTFITS, OUTFIT_IDS, STARTING_OUTFITS, HAIRSTYLES, HAIR_COLORS, SKIN_TONES, EYE_COLORS
 } from './config.js';
+import { normalizeAppearance } from './appearance.js';
 import { clamp, formatTime, escapeHtml } from './utils.js';
 import { t } from './i18n.js';
 import {
   getCarryWeight, getCarryLimit, getCorpseWeight, getLootEntries, canLootAtRange,
-  takeLootEntry, takeAllLoot, toggleCarryCorpse, dropCarriedCorpse, closeLoot
+  takeLootEntry, takeAllLoot, toggleCarryCorpse, dropCarriedCorpse, closeLoot, equipOwnedOutfit
 } from './items.js';
 import {
   getTotalBleed, getAverageBodyCondition, getStatusKey, getStatusLabel
@@ -22,6 +24,7 @@ import {
   canUpgradeSkill, upgradeSkill
 } from './progression.js';
 import * as Dialogue from './dialogue.js';
+import * as Renderer from './renderer.js';
 
 const $ = function id(value) { return document.getElementById(value); };
 
@@ -86,7 +89,6 @@ export function bindUI() {
   $('settingsBtn').addEventListener('click', openSettings);
   $('helpBtn').addEventListener('click', openHelp);
   $('inventoryBtn').addEventListener('click', openInventory);
-  $('talkBtn').addEventListener('click', function () { S.actions.talkNearest(); });
   $('restartBtn').addEventListener('click', function () { S.actions.newGame(); });
   $('endToMenuBtn').addEventListener('click', function () { S.actions.toMenu(); });
   window.addEventListener('keydown', function menuEnter(event) {
@@ -106,6 +108,8 @@ export function bindUI() {
     }
     const lang = event.target.closest('[data-menu-lang]');
     if (lang) { S.actions.setLanguage(lang.getAttribute('data-menu-lang')); return; }
+    const outfit = event.target.closest('[data-menu-outfit]');
+    if (outfit) { S.actions.setStarterOutfit(outfit.getAttribute('data-menu-outfit')); return; }
   });
 
   squadDock.addEventListener('click', function (event) {
@@ -159,7 +163,7 @@ export function bindUI() {
     if (event.target === inventoryModal) { closeInventory(); return; }
     const close = event.target.closest('[data-close-modal="inventory"]'); if (close) { closeInventory(); return; }
     const viewTab = event.target.closest('[data-inv-view]');
-    if (viewTab) { S.ui.inventoryView = viewTab.getAttribute('data-inv-view') === 'skills' ? 'skills' : 'bag'; S.ui.inventoryVersion = ''; updateUI(); return; }
+    if (viewTab) { const requested = viewTab.getAttribute('data-inv-view'); S.ui.inventoryView = requested === 'skills' || requested === 'appearance' ? requested : 'bag'; S.ui.inventoryVersion = ''; updateUI(); return; }
     const unitTab = event.target.closest('[data-inv-unit]');
     if (unitTab) {
       const id = unitTab.getAttribute('data-inv-unit');
@@ -197,6 +201,34 @@ export function bindUI() {
       }
       S.ui.inventoryVersion = ''; updateUI(); return;
     }
+    const outfitButton = event.target.closest('[data-inv-equip-outfit]');
+    if (outfitButton) {
+      const index = Number(outfitButton.getAttribute('data-inv-equip-outfit'));
+      if (Number.isInteger(index) && index >= 0 && index < unit.inventory.outfits.length) {
+        const outfitId = unit.inventory.outfits.splice(index, 1)[0];
+        if (OUTFITS[outfitId]) {
+          if (unit.outfit) unit.inventory.outfits.push(unit.outfit);
+          unit.outfit = outfitId;
+          showToast('toast.equipped', { item: t(OUTFITS[outfitId].nameKey) }, 'good');
+        }
+      }
+      S.ui.inventoryVersion = ''; updateUI(); return;
+    }
+    const outfitIdButton = event.target.closest('[data-inv-equip-outfit-id]');
+    if (outfitIdButton) {
+      const outfitId = outfitIdButton.getAttribute('data-inv-equip-outfit-id');
+      if (equipOwnedOutfit(unit, outfitId)) showToast('toast.equipped', { item: t(OUTFITS[outfitId].nameKey) }, 'good');
+      S.ui.inventoryVersion = ''; updateUI(); return;
+    }
+    const look = unit.appearance = normalizeAppearance(unit.appearance);
+    const hairButton = event.target.closest('[data-appearance-hair]');
+    if (hairButton) { look.hair = hairButton.getAttribute('data-appearance-hair'); S.ui.inventoryVersion = ''; S.ui.squadVersion = ''; updateUI(); return; }
+    const hairColorButton = event.target.closest('[data-appearance-hair-color]');
+    if (hairColorButton) { look.hairColor = hairColorButton.getAttribute('data-appearance-hair-color'); S.ui.inventoryVersion = ''; S.ui.squadVersion = ''; updateUI(); return; }
+    const skinButton = event.target.closest('[data-appearance-skin]');
+    if (skinButton) { look.skin = skinButton.getAttribute('data-appearance-skin'); S.ui.inventoryVersion = ''; S.ui.squadVersion = ''; updateUI(); return; }
+    const eyesButton = event.target.closest('[data-appearance-eyes]');
+    if (eyesButton) { look.eyes = eyesButton.getAttribute('data-appearance-eyes'); S.ui.inventoryVersion = ''; S.ui.squadVersion = ''; updateUI(); return; }
     const craft = event.target.closest('[data-craft-id]');
     if (craft) { craftRecipe(craft.getAttribute('data-craft-id'), unit); S.ui.inventoryVersion = ''; updateUI(); return; }
     const skill = event.target.closest('[data-skill-id]');
@@ -229,7 +261,7 @@ export function renderMenu() {
   if (!menuRoot) return;
   document.title = t('meta.title');
   const meta = S.save.meta;
-  const signature = [S.settings.lang, S.settings.theme, S.save.available ? 1 : 0, meta ? meta.savedAt : 0, meta ? meta.simTime : 0].join('|');
+  const signature = [S.settings.lang, S.settings.theme, S.settings.starterOutfit, S.save.available ? 1 : 0, meta ? meta.savedAt : 0, meta ? meta.simTime : 0].join('|');
   if (signature === S.ui.menuVersion) return;
   S.ui.menuVersion = signature;
   const saveText = S.save.available && meta
@@ -240,6 +272,10 @@ export function renderMenu() {
   }).join('');
   const singleTheme = THEMES[0];
   const styleSwatches = singleTheme.swatches.map(function swatch(color) { return '<i style="background:' + color + '"></i>'; }).join('');
+  const starterCards = STARTING_OUTFITS.map(function outfitButton(outfitId) {
+    const outfit = OUTFITS[outfitId], active = S.settings.starterOutfit === outfitId;
+    return '<button type="button" class="menu-outfit-card' + (active ? ' active' : '') + '" data-menu-outfit="' + outfitId + '" aria-pressed="' + active + '"><img src="assets/models/appearance/icons/icon-outfit-' + outfitId + '.png" alt=""><span>' + escapeHtml(t(outfit.nameKey)) + '</span></button>';
+  }).join('');
   menuRoot.innerHTML =
     '<div class="menu-shade"></div>' +
     '<div class="menu-inner">' +
@@ -261,6 +297,7 @@ export function renderMenu() {
         '</section>' +
         '<aside class="menu-config panel">' +
           '<section class="menu-setting"><h2>' + escapeHtml(t('menu.language')) + '</h2><div class="language-switch">' + languageButtons + '</div></section>' +
+          '<section class="menu-setting menu-outfit-setting"><h2>' + escapeHtml(t('menu.startOutfit')) + '</h2><div class="menu-outfit-grid">' + starterCards + '</div><p class="menu-outfit-note">' + escapeHtml(t(OUTFITS[S.settings.starterOutfit].noteKey)) + '</p></section>' +
           '<div class="menu-style-plate"><span class="menu-style-label">' + escapeHtml(t('menu.styleLabel')) + '</span><span class="theme-swatch">' + styleSwatches + '</span><span class="theme-copy"><b>' + escapeHtml(t(singleTheme.nameKey)) + '</b><small>' + escapeHtml(t(singleTheme.descKey)) + '</small></span></div>' +
           '<p class="local-save-note">' + escapeHtml(t('menu.localSave')) + '</p>' +
         '</aside>' +
@@ -419,16 +456,55 @@ function inventoryItemsHtml(unit) {
 }
 
 function inventoryEquipmentHtml(unit) {
-  const weapon = getWeapon(unit), armor = getArmor(unit);
+  const weapon = getWeapon(unit), armor = getArmor(unit), outfit = OUTFITS[unit.outfit] || OUTFITS.wraith;
   const weapons = unit.inventory.weapons.length ? unit.inventory.weapons.map(function weaponRow(id, index) {
     return '<div class="inv-spare-row"><img class="inv-spare-icon" src="assets/models/items/weapon-' + id + '.png" alt=""><span><b>' + escapeHtml(t(WEAPONS[id].nameKey)) + '</b><small>' + escapeHtml(t(WEAPONS[id].noteKey)) + '</small></span><button type="button" class="inv-small-btn" data-inv-equip-weapon="' + index + '">' + escapeHtml(t('inv.equip')) + '</button></div>';
   }).join('') : '<p class="inv-none">' + escapeHtml(t('inv.noSpareWeapons')) + '</p>';
   const armors = unit.inventory.armors.length ? unit.inventory.armors.map(function armorRow(id, index) {
     return '<div class="inv-spare-row"><img class="inv-spare-icon" src="assets/models/items/armor-' + id + '.png" alt=""><span><b>' + escapeHtml(t(ARMORS[id].nameKey)) + '</b><small>' + escapeHtml(t(ARMORS[id].noteKey)) + '</small></span><button type="button" class="inv-small-btn" data-inv-equip-armor="' + index + '">' + escapeHtml(t('inv.equip')) + '</button></div>';
   }).join('') : '<p class="inv-none">' + escapeHtml(t('inv.noSpareArmor')) + '</p>';
-  return '<div class="inv-gear-grid"><article class="inv-gear-card"><span class="inv-glyph inv-gear-model"><img src="assets/models/items/weapon-' + weapon.id + '.png" alt=""></span><div><small>' + escapeHtml(t('inv.weapon')) + '</small><b>' + escapeHtml(t(weapon.nameKey)) + '</b><p>' + escapeHtml(t(weapon.noteKey)) + '</p></div></article><article class="inv-gear-card"><span class="inv-glyph inv-gear-model"><img src="assets/models/items/armor-' + armor.id + '.png" alt=""></span><div><small>' + escapeHtml(t('inv.armor')) + '</small><b>' + escapeHtml(t(armor.nameKey)) + '</b><p>' + escapeHtml(t(armor.noteKey)) + '</p></div></article></div><div class="inv-spare-grid"><div><h4>' + escapeHtml(t('inv.spareWeapons')) + '</h4>' + weapons + '</div><div><h4>' + escapeHtml(t('inv.spareArmor')) + '</h4>' + armors + '</div></div>';
+  const outfits = (unit.inventory.outfits || []).length ? unit.inventory.outfits.map(function outfitRow(id, index) {
+    const item = OUTFITS[id]; if (!item) return '';
+    return '<div class="inv-spare-row inv-outfit-row"><img class="inv-spare-icon inv-outfit-icon" src="assets/models/appearance/icons/icon-outfit-' + id + '.png" alt=""><span><b>' + escapeHtml(t(item.nameKey)) + '</b><small>' + escapeHtml(t(item.noteKey)) + '</small></span><button type="button" class="inv-small-btn" data-inv-equip-outfit="' + index + '">' + escapeHtml(t('inv.equip')) + '</button></div>';
+  }).join('') : '<p class="inv-none">' + escapeHtml(t('inv.noSpareOutfits')) + '</p>';
+  return '<div class="inv-gear-grid">' +
+    '<article class="inv-gear-card"><span class="inv-glyph inv-gear-model"><img src="assets/models/items/weapon-' + weapon.id + '.png" alt=""></span><div><small>' + escapeHtml(t('inv.weapon')) + '</small><b>' + escapeHtml(t(weapon.nameKey)) + '</b><p>' + escapeHtml(t(weapon.noteKey)) + '</p></div></article>' +
+    '<article class="inv-gear-card inv-outfit-card"><span class="inv-glyph inv-gear-model inv-outfit-model"><img src="assets/models/appearance/icons/icon-outfit-' + outfit.id + '.png" alt=""></span><div><small>' + escapeHtml(t('inv.outfit')) + '</small><b>' + escapeHtml(t(outfit.nameKey)) + '</b><p>' + escapeHtml(t(outfit.noteKey)) + '</p></div></article>' +
+    '<article class="inv-gear-card"><span class="inv-glyph inv-gear-model"><img src="assets/models/items/armor-' + armor.id + '.png" alt=""></span><div><small>' + escapeHtml(t('inv.armor')) + '</small><b>' + escapeHtml(t(armor.nameKey)) + '</b><p>' + escapeHtml(t(armor.noteKey)) + '</p></div></article></div>' +
+    '<div class="inv-spare-grid"><div><h4>' + escapeHtml(t('inv.spareWeapons')) + '</h4>' + weapons + '</div><div><h4>' + escapeHtml(t('inv.spareArmor')) + '</h4>' + armors + '</div></div>' +
+    '<div class="inv-outfit-bag"><h4>' + escapeHtml(t('inv.spareOutfits')) + '</h4>' + outfits + '</div>';
 }
 
+function inventoryAppearanceHtml(unit) {
+  const appearance = normalizeAppearance(unit.appearance);
+  const hairCards = Object.keys(HAIRSTYLES).map(function hairCard(id) {
+    const style = HAIRSTYLES[id], active = appearance.hair === id;
+    return '<button type="button" class="appearance-hair-card' + (active ? ' active' : '') + '" data-appearance-hair="' + id + '" aria-pressed="' + active + '"><img src="assets/models/appearance/icons/icon-hair-' + id + '.png" alt=""><span>' + escapeHtml(t(style.nameKey)) + '</span></button>';
+  }).join('');
+  function swatches(group, table, activeId, attr) {
+    return Object.keys(table).map(function swatchButton(id) {
+      const item = table[id], active = activeId === id;
+      return '<button type="button" class="appearance-swatch' + (active ? ' active' : '') + '" ' + attr + '="' + id + '" style="--swatch:' + item.swatch + '" aria-label="' + escapeHtml(t(item.nameKey)) + '" title="' + escapeHtml(t(item.nameKey)) + '" aria-pressed="' + active + '"><i></i><span>' + escapeHtml(t(item.nameKey)) + '</span></button>';
+    }).join('');
+  }
+  const outfitCards = OUTFIT_IDS.map(function outfitCard(id) {
+    const outfit = OUTFITS[id], active = unit.outfit === id, owned = active || (unit.inventory.outfits || []).includes(id);
+    const stateText = active ? t('inv.equipped') : owned ? t('inv.owned') : t('inv.locked');
+    const action = owned && !active ? ' data-inv-equip-outfit-id="' + id + '"' : ' disabled';
+    return '<button type="button" class="appearance-outfit-card' + (active ? ' active' : '') + (owned ? '' : ' is-locked') + '"' + action + '><img src="assets/models/appearance/icons/icon-outfit-' + id + '.png" alt=""><span><b>' + escapeHtml(t(outfit.nameKey)) + '</b><small>' + escapeHtml(stateText) + '</small></span></button>';
+  }).join('');
+  const currentOutfit = OUTFITS[unit.outfit] || OUTFITS.wraith;
+  return '<div class="appearance-layout">' +
+    '<div class="appearance-stage"><div class="appearance-preview-frame"><canvas id="appearancePreview" width="320" height="400" aria-label="' + escapeHtml(t('appearance.previewAria')) + '"></canvas></div>' +
+      '<div class="appearance-current"><p class="eyebrow">' + escapeHtml(t('appearance.current')) + '</p><b>' + escapeHtml(t(currentOutfit.nameKey)) + '</b><small>' + escapeHtml(t(currentOutfit.noteKey)) + '</small></div></div>' +
+    '<div class="appearance-controls">' +
+      '<section class="appearance-section"><div class="inv-section-title"><span>' + escapeHtml(t('appearance.hair')) + '</span><small>' + escapeHtml(t('appearance.hairHint')) + '</small></div><div class="appearance-hair-grid">' + hairCards + '</div></section>' +
+      '<section class="appearance-section appearance-options-row"><div><div class="inv-section-title"><span>' + escapeHtml(t('appearance.hairColor')) + '</span></div><div class="appearance-swatches">' + swatches('hairColor', HAIR_COLORS, appearance.hairColor, 'data-appearance-hair-color') + '</div></div>' +
+      '<div><div class="inv-section-title"><span>' + escapeHtml(t('appearance.skin')) + '</span></div><div class="appearance-swatches">' + swatches('skin', SKIN_TONES, appearance.skin, 'data-appearance-skin') + '</div></div>' +
+      '<div><div class="inv-section-title"><span>' + escapeHtml(t('appearance.eyes')) + '</span></div><div class="appearance-swatches">' + swatches('eyes', EYE_COLORS, appearance.eyes, 'data-appearance-eyes') + '</div></div></section>' +
+      '<section class="appearance-section"><div class="inv-section-title"><span>' + escapeHtml(t('appearance.outfits')) + '</span><small>' + escapeHtml(t('appearance.outfitsHint')) + '</small></div><div class="appearance-outfit-grid">' + outfitCards + '</div></section>' +
+    '</div></div>';
+}
 function inventoryRecipesHtml(unit) {
   return RECIPES.map(function recipeCard(recipe) {
     const crafts = canCraft(recipe, unit);
@@ -468,36 +544,37 @@ function updateInventoryUi() {
   const unit = getInventoryUnit();
   if (!unit) { inventoryContent.innerHTML = '<div class="inv-empty">' + escapeHtml(t('insp.emptyTitle')) + '</div>'; return; }
   const weight = getCarryWeight(unit), limit = getCarryLimit(unit), players = S.units.filter(function player(item) { return item.faction === 'player'; });
-  const levelInfo = getLevelInfo(unit), progressionData = ensureProgression(unit), inventoryView = S.ui.inventoryView === 'skills' ? 'skills' : 'bag';
-  const version = [S.settings.lang, unit.id, inventoryView, players.map(function tab(item) { return item.id + ':' + item.state; }).join(','), Object.keys(ITEM_INFO).map(function count(item) { return item + '=' + (unit.inventory[item] || 0); }).join(','), unit.weapon, unit.armor, unit.inventory.weapons.join(','), unit.inventory.armors.join(','), weight.toFixed(1), unit.carriedCorpseId || '', levelInfo.level, levelInfo.xp, progressionData.skillPoints, SKILLS.map(function rank(skill) { return progressionData.skills[skill.id]; }).join(',')].join('|');
+  const levelInfo = getLevelInfo(unit), progressionData = ensureProgression(unit);
+  const requestedView = S.ui.inventoryView === 'skills' || S.ui.inventoryView === 'appearance' ? S.ui.inventoryView : 'bag';
+  const inventoryView = requestedView;
+  const appearance = normalizeAppearance(unit.appearance);
+  const version = [S.settings.lang, unit.id, inventoryView, players.map(function tab(item) { return item.id + ':' + item.state; }).join(','), Object.keys(ITEM_INFO).map(function count(item) { return item + '=' + (unit.inventory[item] || 0); }).join(','), unit.weapon, unit.armor, unit.outfit, Object.keys(appearance).map(function key(k) { return k + '=' + appearance[k]; }).join(','), unit.inventory.weapons.join(','), unit.inventory.armors.join(','), (unit.inventory.outfits || []).join(','), weight.toFixed(1), unit.carriedCorpseId || '', levelInfo.level, levelInfo.xp, progressionData.skillPoints, SKILLS.map(function rank(skill) { return progressionData.skills[skill.id]; }).join(',')].join('|');
   if (version === S.ui.inventoryVersion) return;
   S.ui.inventoryVersion = version;
   const tabs = players.map(function tabButton(item) {
     return '<button type="button" class="inv-unit-tab' + (item.id === unit.id ? ' active' : '') + '" data-inv-unit="' + item.id + '"><b>' + escapeHtml(unitName(item)) + '</b><small>' + escapeHtml(getStatusLabel(item)) + '</small></button>';
   }).join('');
   const dropBody = unit.carriedCorpseId ? '<button type="button" class="inv-secondary-btn" data-inv-action="drop-body">' + escapeHtml(t('inv.dropBody')) + '</button>' : '';
-  const viewTabs = '<div class="inv-view-tabs" role="tablist"><button type="button" class="inv-view-tab' + (inventoryView === 'bag' ? ' active' : '') + '" data-inv-view="bag">' + escapeHtml(t('inv.tabBag')) + '</button><button type="button" class="inv-view-tab' + (inventoryView === 'skills' ? ' active' : '') + '" data-inv-view="skills">' + escapeHtml(t('inv.tabSkills')) + (progressionData.skillPoints > 0 ? '<b>' + progressionData.skillPoints + '</b>' : '') + '</button></div>';
+  const viewTabs = '<div class="inv-view-tabs" role="tablist">' +
+    '<button type="button" class="inv-view-tab' + (inventoryView === 'bag' ? ' active' : '') + '" data-inv-view="bag">' + escapeHtml(t('inv.tabBag')) + '</button>' +
+    '<button type="button" class="inv-view-tab' + (inventoryView === 'appearance' ? ' active' : '') + '" data-inv-view="appearance">' + escapeHtml(t('inv.tabAppearance')) + '</button>' +
+    '<button type="button" class="inv-view-tab' + (inventoryView === 'skills' ? ' active' : '') + '" data-inv-view="skills">' + escapeHtml(t('inv.tabSkills')) + (progressionData.skillPoints > 0 ? '<b>' + progressionData.skillPoints + '</b>' : '') + '</button></div>';
   const bagContent = '<div class="inv-section-title"><span>' + escapeHtml(t('inv.gearTitle')) + '</span></div>' + inventoryEquipmentHtml(unit) + '<div class="inv-section-title"><span>' + escapeHtml(t('inv.itemsTitle')) + '</span></div><div class="inv-items-grid">' + inventoryItemsHtml(unit) + '</div>' + dropBody;
   const skillsContent = '<div class="inv-section-title"><span>' + escapeHtml(t('prog.title')) + '</span><small>' + escapeHtml(t('prog.pointsAvailable', { points: progressionData.skillPoints })) + '</small></div>' + inventorySkillsHtml(unit);
+  const appearanceContent = inventoryAppearanceHtml(unit);
+  const mainContent = inventoryView === 'skills' ? skillsContent : inventoryView === 'appearance' ? appearanceContent : bagContent;
+  const craftColumn = inventoryView === 'appearance' ? '' : '<section class="inventory-column craft-column"><div class="inv-section-title"><span>' + escapeHtml(t('inv.craftTitle')) + '</span><small>' + escapeHtml(t('inv.craftHint')) + '</small></div><div class="recipe-list">' + inventoryRecipesHtml(unit) + '</div></section>';
   inventoryContent.innerHTML =
     '<button class="modal-close icon-btn" type="button" data-close-modal="inventory" aria-label="' + escapeHtml(t('inv.closeAria')) + '">×</button>' +
     '<header class="inventory-head"><div><p class="eyebrow">' + escapeHtml(t('inv.eyebrow')) + '</p><h2 id="inventoryTitle">' + escapeHtml(t('inv.title', { name: unitName(unit) })) + '</h2></div><div class="inv-unit-tabs">' + tabs + '</div></header>' +
     '<div class="inventory-load"><span>' + escapeHtml(t('inv.load', { weight: weight.toFixed(1), limit: limit })) + '</span><div class="inv-load-bar"><i class="' + (weight > limit ? 'over' : '') + '" style="width:' + clamp(weight / limit, 0, 1) * 100 + '%"></i></div></div>' +
     inventoryProgressHtml(unit) + viewTabs +
-    '<div class="inventory-grid">' +
-      '<section class="inventory-column">' + (inventoryView === 'skills' ? skillsContent : bagContent) + '</section>' +
-      '<section class="inventory-column craft-column"><div class="inv-section-title"><span>' + escapeHtml(t('inv.craftTitle')) + '</span><small>' + escapeHtml(t('inv.craftHint')) + '</small></div><div class="recipe-list">' + inventoryRecipesHtml(unit) + '</div></section>' +
+    '<div class="inventory-grid' + (inventoryView === 'appearance' ? ' is-appearance' : '') + '">' +
+      '<section class="inventory-column' + (inventoryView === 'appearance' ? ' appearance-column' : '') + '">' + mainContent + '</section>' + craftColumn +
     '</div>' +
     '<footer class="inventory-foot"><span>' + escapeHtml(t('inv.footHint')) + '</span></footer>';
-}
-
-function banditPortraitSource(unit) {
-  const armor = ['rags', 'hide', 'scrap'].includes(unit.armor) ? unit.armor : 'rags';
-  let key = 'bandit-raider-rags';
-  if (unit.role === 'leader' || unit.role === 'brute') key = 'bandit-' + unit.role + '-' + (armor === 'scrap' ? 'scrap' : 'hide');
-  else if (unit.role === 'raider') key = 'bandit-raider-' + (armor === 'rags' ? 'rags' : 'hide');
-  else if (unit.role === 'scout') key = 'bandit-scout-rags';
-  return 'assets/models/units/unit-' + key + '.png';
+  const preview = $('appearancePreview');
+  if (preview) Renderer.drawUnitPortrait(preview, unit, { padding: 14 });
 }
 
 function dialogueChoicesHtml(scene) {
@@ -516,17 +593,19 @@ function updateDialogueUi() {
   if (!S.dialogue) { dialogueModal.hidden = true; return; }
   const scene = Dialogue.getDialogueScene();
   if (!scene) { dialogueModal.hidden = true; return; }
-  const version = [S.settings.lang, S.dialogue.banditId, S.dialogue.node, S.dialogue.resultKey, scene.hero.inventory.scrap, getLevelInfo(scene.hero).level, scene.squad.morale].join('|');
+  const banditLook = normalizeAppearance(scene.bandit.appearance);
+  const version = [S.settings.lang, S.dialogue.banditId, scene.bandit.outfit, Object.keys(banditLook).map(function key(k) { return banditLook[k]; }).join(','), S.dialogue.node, S.dialogue.resultKey, scene.hero.inventory.scrap, getLevelInfo(scene.hero).level, scene.squad.morale].join('|');
   dialogueModal.hidden = false;
   if (version === S.ui.dialogueVersion) return;
   S.ui.dialogueVersion = version;
   const resultTone = scene.node === 'result' ? ' is-' + scene.tone : '';
   dialogueContent.innerHTML =
     '<button class="modal-close icon-btn" type="button" data-dialogue-action="close" aria-label="' + escapeHtml(t('dialog.closeAria')) + '">×</button>' +
-    '<div class="dialogue-layout"><div class="dialogue-portrait"><div class="dialogue-portrait-frame"><img src="' + banditPortraitSource(scene.bandit) + '" alt=""></div><span>' + escapeHtml(t('role.' + scene.bandit.role)) + '</span></div>' +
+    '<div class="dialogue-layout"><div class="dialogue-portrait"><div class="dialogue-portrait-frame"><canvas id="dialoguePortrait" width="296" height="332" aria-label="' + escapeHtml(unitName(scene.bandit)) + '"></canvas></div><span>' + escapeHtml(t('role.' + scene.bandit.role)) + '</span></div>' +
     '<div class="dialogue-body"><p class="eyebrow">' + escapeHtml(t('dialog.eyebrow')) + '</p><div class="dialogue-speaker"><h2 id="dialogueTitle">' + escapeHtml(unitName(scene.bandit)) + '</h2><span>' + escapeHtml(t('dialog.squadLine', { squad: scene.squadName, morale: scene.morale })) + '</span></div>' +
     '<blockquote class="dialogue-text' + resultTone + '" aria-live="polite">' + escapeHtml(t(scene.textKey)) + '</blockquote>' +
     '<div class="dialogue-choices">' + dialogueChoicesHtml(scene) + '</div><p class="dialogue-foot">' + escapeHtml(t('dialog.footHint')) + '</p></div></div>';
+  const portrait = $('dialoguePortrait'); if (portrait) Renderer.drawUnitPortrait(portrait, scene.bandit, { mode: 'bust' });
 }
 
 export function tickToast(dt) {
@@ -729,7 +808,6 @@ function updateTopUi() {
   $('clockText').textContent = formatTime(S.simTime); $('speedBtn').textContent = S.timeScale + '×';
   $('pauseBtn').textContent = S.paused ? '▶' : 'II'; $('pauseBtn').classList.toggle('active', S.paused);
   $('pauseBtn').title = t('hud.pauseAria'); $('speedBtn').title = t('hud.speedAria'); $('inventoryBtn').title = t('hud.inventoryAria'); $('settingsBtn').title = t('hud.settingsAria'); $('helpBtn').title = t('hud.helpAria');
-  $('talkBtn').title = t('hud.talkAria'); $('talkBtn').disabled = !Dialogue.findTalkTarget();
   const activeBandits = S.units.filter(function activeBandit(unit) { return unit.faction === 'bandits' && unit.state === 'active'; }).length;
   $('missionLabel').textContent = t('hud.modeLabel'); $('missionText').textContent = t('hud.sandbox'); $('threatText').textContent = t('hud.threat', { count: activeBandits }); $('threatText').classList.toggle('danger', activeBandits > 0);
   $('coordText').textContent = t('hud.coord', { x: String(Math.round(clamp(S.pointer.worldX, 0, WORLD.w))).padStart(4, '0'), y: String(Math.round(clamp(S.pointer.worldY, 0, WORLD.h))).padStart(4, '0') });
@@ -737,14 +815,18 @@ function updateTopUi() {
 
 function updateSquadDock() {
   const players = S.units.filter(function player(unit) { return unit.faction === 'player'; });
-  const version = players.map(function info(unit) { return [S.settings.lang, unit.id, unit.state, S.selection.indexOf(unit.id) !== -1 ? 1 : 0, Math.round(getAverageBodyCondition(unit) * 100), Math.round(unit.blood), Math.round(unit.hunger), getCarryWeight(unit).toFixed(1), getStatusKey(unit)].join('|'); }).join(';');
+  const version = players.map(function info(unit) { const look = normalizeAppearance(unit.appearance); return [S.settings.lang, unit.id, unit.state, unit.outfit, Object.keys(look).map(function key(k) { return look[k]; }).join(','), S.selection.indexOf(unit.id) !== -1 ? 1 : 0, Math.round(getAverageBodyCondition(unit) * 100), Math.round(unit.blood), Math.round(unit.hunger), getCarryWeight(unit).toFixed(1), getStatusKey(unit)].join('|'); }).join(';');
   if (version === S.ui.squadVersion) return;
   S.ui.squadVersion = version;
   squadDock.innerHTML = players.map(function card(unit) {
     const body = clamp(getAverageBodyCondition(unit), 0, 1) * 100, blood = clamp(unit.blood, 0, 100), hunger = clamp(unit.hunger, 0, 100), weight = getCarryWeight(unit), limit = getCarryLimit(unit), selected = S.selection.indexOf(unit.id) !== -1, hurt = body < 68 || blood < 45;
     const className = 'squad-card' + (selected ? ' selected' : '') + (hurt ? ' is-hurt' : '') + (unit.state === 'coma' ? ' is-down' : '') + (unit.state === 'dead' ? ' is-dead' : '');
-    return '<button class="' + className + '" type="button" data-unit-id="' + unit.id + '" aria-pressed="' + selected + '"><span class="squad-portrait">' + escapeHtml(unitName(unit).charAt(0)) + '</span><span class="squad-copy"><span class="squad-name"><b>' + escapeHtml(unitName(unit)) + '</b><span>' + escapeHtml(t('role.' + unit.role)) + ' · ' + escapeHtml(getStatusLabel(unit)) + '</span></span><span class="squad-meters"><span class="meter m-body" title="' + escapeHtml(t('squad.bodyTitle')) + '"><i style="width:' + body.toFixed(1) + '%"></i></span><span class="meter m-blood" title="' + escapeHtml(t('squad.bloodTitle')) + '"><i style="width:' + blood.toFixed(1) + '%"></i></span><span class="meter m-hunger" title="' + escapeHtml(t('squad.hungerTitle')) + '"><i style="width:' + hunger.toFixed(1) + '%"></i></span></span></span><span class="squad-weight"><b>' + weight.toFixed(1) + ' / ' + limit + '</b>' + escapeHtml(t('squad.weightUnit')) + (unit.carriedCorpseId ? ' · ' + escapeHtml(t('cmd.carry')) : '') + '</span></button>';
+    return '<button class="' + className + '" type="button" data-unit-id="' + unit.id + '" aria-pressed="' + selected + '"><span class="squad-portrait"><canvas class="squad-portrait-canvas" width="80" height="88" data-squad-portrait="' + unit.id + '"></canvas></span><span class="squad-copy"><span class="squad-name"><b>' + escapeHtml(unitName(unit)) + '</b><span>' + escapeHtml(t('role.' + unit.role)) + ' · ' + escapeHtml(getStatusLabel(unit)) + '</span></span><span class="squad-meters"><span class="meter m-body" title="' + escapeHtml(t('squad.bodyTitle')) + '"><i style="width:' + body.toFixed(1) + '%"></i></span><span class="meter m-blood" title="' + escapeHtml(t('squad.bloodTitle')) + '"><i style="width:' + blood.toFixed(1) + '%"></i></span><span class="meter m-hunger" title="' + escapeHtml(t('squad.hungerTitle')) + '"><i style="width:' + hunger.toFixed(1) + '%"></i></span></span></span><span class="squad-weight"><b>' + weight.toFixed(1) + ' / ' + limit + '</b>' + escapeHtml(t('squad.weightUnit')) + (unit.carriedCorpseId ? ' · ' + escapeHtml(t('cmd.carry')) : '') + '</span></button>';
   }).join('');
+  squadDock.querySelectorAll('canvas[data-squad-portrait]').forEach(function drawPortrait(canvas) {
+    const unit = findUnit(canvas.getAttribute('data-squad-portrait'));
+    if (unit) Renderer.drawUnitPortrait(canvas, unit, { mode: 'bust' });
+  });
 }
 
 function updateInspector() {

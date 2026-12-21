@@ -2,7 +2,7 @@
 import { S, findUnit, getLootSource, resetCollections, activeSelectedUnits } from './state.js';
 import {
   WORLD, FIXED_DT, MAX_STEP_COUNT, PARTS, PART_INFO, LIMB_PARTS, WEAPONS,
-  VALID_LANGS, VALID_THEMES, AUTOSAVE_INTERVAL, START_POSITION, ZOOM_MIN, ZOOM_MAX, SAVE_KEY
+  VALID_LANGS, VALID_THEMES, AUTOSAVE_INTERVAL, START_POSITION, ZOOM_MIN, ZOOM_MAX, SAVE_KEY, CAMERA_START_ZOOM, STARTING_OUTFITS
 } from './config.js';
 import { rnd, clamp, setRandomSeed, formatTime } from './utils.js';
 import { setLanguage, getLanguage, t } from './i18n.js';
@@ -19,6 +19,7 @@ import * as UI from './ui.js';
 import { getMoveSpeedFactor, getUsableLegs } from './body.js';
 import * as Progression from './progression.js';
 import * as Dialogue from './dialogue.js';
+import { normalizeAppearance } from './appearance.js';
 
 let lastFrameTime = 0;
 let accumulator = 0;
@@ -66,8 +67,8 @@ export function newGame() {
   S.decalReplay = false;
   initializeDust();
   S.selection.push('p_kai'); S.focusPlayerId = 'p_kai'; S.focusTarget = null; S.aimPart = 'any';
-  S.camera.zoom = 0.9; S.camera.x = START_POSITION.x; S.camera.y = START_POSITION.y;
-  Renderer.clampCamera();
+  S.camera.zoom = CAMERA_START_ZOOM; S.camera.x = START_POSITION.x; S.camera.y = START_POSITION.y - 30; S.camera.follow = true;
+  Renderer.snapFollowCamera();
   UI.showGameLayer();
   UI.applyStaticTranslations();
   FX.pushLog('log.initial1', null, 'normal');
@@ -98,6 +99,7 @@ export function continueGame() {
     S.activeLoot = savedLoot; S.activeLooterId = savedLooter; document.getElementById('game').classList.add('looting');
   } else { S.activeLoot = null; S.activeLooterId = null; }
   Renderer.clampCamera();
+  Renderer.snapFollowCamera();
   S.ui.logVersion = S.logs.length; S.ui.renderedLogVersion = -1; S.ui.inspectorVersion = ''; S.ui.lootVersion = ''; S.ui.squadVersion = ''; S.ui.resourceVersion = '';
   UI.updateUI(); Renderer.drawMinimap();
   FX.showToast('save.loaded', null, 'good');
@@ -166,6 +168,14 @@ function setLanguageAction(lang) {
   }
 }
 
+function setStarterOutfitAction(outfitId) {
+  if (!STARTING_OUTFITS.includes(outfitId) || S.settings.starterOutfit === outfitId) return S.settings.starterOutfit;
+  S.settings.starterOutfit = outfitId;
+  SAVE.saveSettings(S.settings);
+  if (S.mode === 'menu') { S.ui.menuVersion = ''; UI.renderMenu(); }
+  return S.settings.starterOutfit;
+}
+
 function onResize() {
   Renderer.resizeCanvas();
   S.ui.menuVersion = '';
@@ -187,6 +197,7 @@ function frame(now) {
   }
 
   Input.updateCameraFromKeys(dt);
+  Renderer.updateFollowCamera(dt);
   if (!S.paused && !S.gameEnded && !S.helpOpen && !S.settingsOpen && !S.inventoryOpen) {
     accumulator += dt * S.timeScale;
     let steps = 0;
@@ -207,9 +218,9 @@ function frame(now) {
 function snapshotState() {
   return {
     mode: S.mode, simTime: S.simTime, paused: S.paused, timeScale: S.timeScale, inventoryOpen: S.inventoryOpen, gameEnded: S.gameEnded,
-    language: getLanguage(), theme: S.settings.theme, aimPart: S.aimPart, selection: S.selection.slice(), focusPlayerId: S.focusPlayerId,
+    language: getLanguage(), theme: S.settings.theme, starterOutfit: S.settings.starterOutfit, aimPart: S.aimPart, selection: S.selection.slice(), focusPlayerId: S.focusPlayerId,
     activeLoot: S.activeLoot ? { kind: S.activeLoot.kind, id: S.activeLoot.id } : null, activeLooterId: S.activeLooterId,
-    camera: { x: S.camera.x, y: S.camera.y, zoom: S.camera.zoom }, map: { w: WORLD.w, h: WORLD.h },
+    camera: { x: S.camera.x, y: S.camera.y, zoom: S.camera.zoom, follow: S.camera.follow }, map: { w: WORLD.w, h: WORLD.h },
     renderStats: Object.assign({}, S.renderStats),
     saveAvailable: S.save.available,
     squads: Object.keys(S.squads).reduce(function copySquads(result, id) {
@@ -224,8 +235,8 @@ function snapshotState() {
         id: unit.id, name: t(unit.nameKey), nameKey: unit.nameKey, faction: unit.faction, squadId: unit.squadId, role: unit.role,
         x: unit.x, y: unit.y, state: unit.state, comaTimer: unit.comaTimer, blood: unit.blood, hunger: unit.hunger,
         weight: Items.getCarryWeight(unit), carryLimit: Items.getCarryLimit(unit), moveSpeed: unit.baseSpeed * getMoveSpeedFactor(unit), moveFactor: getMoveSpeedFactor(unit), usableLegs: getUsableLegs(unit),
-        weapon: unit.weapon, armor: unit.armor,
-        inventory: { food: unit.inventory.food, medkit: unit.inventory.medkit, scrap: unit.inventory.scrap, cloth: unit.inventory.cloth || 0, parts: unit.inventory.parts || 0, weapons: unit.inventory.weapons.slice(), armors: unit.inventory.armors.slice() },
+        weapon: unit.weapon, armor: unit.armor, outfit: unit.outfit, appearance: JSON.parse(JSON.stringify(normalizeAppearance(unit.appearance))),
+        inventory: { food: unit.inventory.food, medkit: unit.inventory.medkit, scrap: unit.inventory.scrap, cloth: unit.inventory.cloth || 0, parts: unit.inventory.parts || 0, weapons: unit.inventory.weapons.slice(), armors: unit.inventory.armors.slice(), outfits: (unit.inventory.outfits || []).slice() },
         parts: parts, order: unit.order ? JSON.parse(JSON.stringify(unit.order)) : null,
         carriedCorpseId: unit.carriedCorpseId, carriedById: unit.carriedById, attackCd: unit.attackCd,
         progression: unit.progression ? JSON.parse(JSON.stringify(unit.progression)) : null
@@ -256,6 +267,7 @@ function buildDebugBridge() {
     hasSave: function hasSaveDebug() { return !!SAVE.readSave(); },
     setTheme: setTheme,
     setLanguage: setLanguageAction,
+    setStarterOutfit: setStarterOutfitAction,
     openSettings: UI.openSettings,
     closeSettings: UI.closeSettings,
     openHelp: UI.openHelp,
@@ -270,7 +282,7 @@ function buildDebugBridge() {
       const wasPaused = S.paused; S.paused = false;
       const count = Math.max(1, Math.round(seconds / FIXED_DT));
       for (let i = 0; i < count; i += 1) { if (S.gameEnded) break; Entities.stepSimulation(FIXED_DT); }
-      S.paused = wasPaused; UI.updateUI(); Renderer.drawMinimap(); return snapshotState();
+      S.paused = S.dialogue ? true : wasPaused; UI.updateUI(); Renderer.drawMinimap(); return snapshotState();
     },
     select: function selectDebug(ids, primary) { Input.setSelection(Array.isArray(ids) ? ids : [ids], true); if (primary) S.focusPlayerId = primary; UI.updateUI(); return S.selection.slice(); },
     aim: function aimDebug(part) { S.aimPart = part && PART_INFO[part] ? part : 'any'; S.ui.inspectorVersion = ''; UI.updateUI(); return S.aimPart; },
@@ -300,7 +312,11 @@ function buildDebugBridge() {
     fracture: function fractureDebug(unitId, part) { const target = findUnit(unitId); if (!target || !LIMB_PARTS.includes(part)) return false; Combat.fractureLimb(target, part); UI.updateUI(); return true; },
     kill: function killDebug(unitId) { const target = findUnit(unitId); if (!target) return false; Combat.killUnit(target, 'cause.exam', null, {}); UI.updateUI(); return true; },
     setPosition: function positionDebug(unitId, x, y) { const unit = findUnit(unitId); if (!unit) return false; unit.x = clamp(x, 20, WORLD.w - 20); unit.y = clamp(y, 20, WORLD.h - 20); Entities.resolveObstacleCollisions(unit); return true; },
-    cameraTo: function cameraDebug(x, y, zoom) { S.camera.x = clamp(x, 0, WORLD.w); S.camera.y = clamp(y, 0, WORLD.h); if (zoom) S.camera.zoom = clamp(zoom, ZOOM_MIN, ZOOM_MAX); Renderer.clampCamera(); return { x: S.camera.x, y: S.camera.y, zoom: S.camera.zoom }; },
+    appearance: function appearanceDebug(unitId, changes) { const unit = findUnit(unitId || 'p_kai'); if (!unit) return null; unit.appearance = normalizeAppearance(Object.assign({}, unit.appearance, changes || {})); S.ui.inventoryVersion = ''; S.ui.dialogueVersion = ''; S.ui.squadVersion = ''; UI.updateUI(); return Object.assign({}, unit.appearance); },
+    giveOutfit: function giveOutfitDebug(outfitId, unitId) { const unit = findUnit(unitId || 'p_kai'); const ok = Items.giveOutfitToUnit(unit, outfitId); UI.updateUI(); return ok; },
+    equipOutfit: function equipOutfitDebug(outfitId, unitId) { const ok = Items.equipOwnedOutfit(findUnit(unitId || 'p_kai'), outfitId); S.ui.inventoryVersion = ''; UI.updateUI(); return ok; },
+    cameraTo: function cameraDebug(x, y, zoom) { S.camera.follow = false; S.camera.x = clamp(x, 0, WORLD.w); S.camera.y = clamp(y, 0, WORLD.h); if (zoom) S.camera.zoom = clamp(zoom, ZOOM_MIN, ZOOM_MAX); Renderer.clampCamera(); return { x: S.camera.x, y: S.camera.y, zoom: S.camera.zoom }; },
+    cameraFollow: function cameraFollowDebug() { Renderer.snapFollowCamera(); return { x: S.camera.x, y: S.camera.y, zoom: S.camera.zoom, follow: S.camera.follow }; },
     lootEntries: function lootDebug(kind, id) { return Items.getLootEntries(getLootSource({ kind: kind, id: id })).map(function entryCopy(entry) { return { key: entry.key, label: entry.label, count: entry.count, weight: entry.weight }; }); },
     closeLoot: Items.closeLoot,
     formatTime: formatTime
@@ -316,6 +332,7 @@ function boot() {
     S.actions = {
       newGame: newGame, continueGame: continueGame, toMenu: toMenu, togglePause: togglePause, toggleSpeed: toggleSpeed,
       setTheme: setTheme, setLanguage: setLanguageAction, openHelp: UI.openHelp, closeHelp: UI.closeHelp,
+      setStarterOutfit: setStarterOutfitAction,
       openSettings: UI.openSettings, closeSettings: UI.closeSettings, openInventory: UI.openInventory, closeInventory: UI.closeInventory, handleCommand: UI.handleCommand,
       talkNearest: talkNearest, chooseDialogue: chooseDialogue, closeDialogue: closeDialogueAction
     };

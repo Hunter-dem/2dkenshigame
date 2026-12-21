@@ -2,7 +2,7 @@
 import { S, findUnit, getLootSource, nextIdValue, getWeapon, emptyInventory } from './state.js';
 import {
   WORLD, ROLE_BODIES, BANDIT_NAME_KEYS, PARTS, PART_INFO, LIMB_PARTS,
-  FIXED_DT, MAX_STEP_COUNT, COMA_DURATION, ZOOM_MIN
+  FIXED_DT, MAX_STEP_COUNT, COMA_DURATION, ZOOM_MIN, STARTING_OUTFITS
 } from './config.js';
 import {
   rnd, clamp, distance, turnToward, setRandomSeed, mulberry32
@@ -19,7 +19,8 @@ import { attemptAttack, useMedkit, eatFood, killUnit, sendToComa } from './comba
 import { alertSquad } from './squads.js';
 import { stampFootprint, stampBloodDrop, stainBlood } from './world.js';
 import { createProgression } from './progression.js';
-import { beginBanditChallenge, isParleyActive } from './dialogue.js';
+import { beginBanditChallenge, isParleyActive, startDialogue, clearSquadApproach, TALK_DISTANCE } from './dialogue.js';
+import { normalizeAppearance, appearanceForBandit, outfitForBandit } from './appearance.js';
 
 const LEGACY = WORLD.legacyScale;
 
@@ -46,6 +47,7 @@ export function createUnit(options) {
     skill: options.skill === undefined ? 0.5 : options.skill, parts: createParts(bodyRole),
     blood: 100, hunger: options.hunger === undefined ? 82 : options.hunger, state: 'active', comaTimer: 0,
     weapon: options.weapon || null, armor: options.armor || null,
+    outfit: options.outfit || 'wraith', appearance: normalizeAppearance(options.appearance),
     inventory: Object.assign(emptyInventory(), options.inventory || {}),
     order: null, attackId: null, ai: null,
     carriedCorpseId: null, carriedById: null, attackCd: rnd(0.1, 0.55), attackAnim: 0, hitFlash: 0,
@@ -62,10 +64,12 @@ export function initializeSquadsAndUnits() {
   Object.keys(S.squads).forEach(function clearSquad(key) { delete S.squads[key]; });
 
   const startKai = { x: lx(1136), y: ly(1308) };
+  const starterOutfit = STARTING_OUTFITS.includes(S.settings.starterOutfit) ? S.settings.starterOutfit : STARTING_OUTFITS[0];
   const kai = createUnit({
     id: 'p_kai', faction: 'player', squadId: 'player', nameKey: 'names.kai', role: 'drifter',
     x: startKai.x, y: startKai.y, angle: 0.1, baseSpeed: 108, skill: 0.56, hunger: 77,
-    weapon: 'blade', armor: 'rags', inventory: { food: 2, medkit: 2, scrap: 5, cloth: 3, parts: 1, weapons: [], armors: [] },
+    weapon: 'blade', armor: 'rags', outfit: starterOutfit, appearance: normalizeAppearance(null),
+    inventory: { food: 2, medkit: 2, scrap: 5, cloth: 3, parts: 1, weapons: [], armors: [], outfits: [] },
     progression: createProgression()
   });
   S.units.push(kai);
@@ -162,7 +166,8 @@ export function initializeSquadsAndUnits() {
     const squad = {
       id: definition.id, faction: 'bandits', memberIds: [], homeX: definition.homeX, homeY: definition.homeY,
       patrol: definition.patrol, alertUntil: 0, targetId: null, lastAlertX: definition.homeX, lastAlertY: definition.homeY,
-      morale: 100, brokenUntil: 0
+      morale: 100, brokenUntil: 0, parleyUntil: 0, challengeUntil: 0, challengeCooldownUntil: 0,
+      talkState: null, envoyId: null, approachBestDistance: 0, approachStuck: 0
     };
     S.squads[squad.id] = squad;
     definition.members.forEach(function addMember(member, index) {
@@ -173,12 +178,12 @@ export function initializeSquadsAndUnits() {
       const unit = createUnit({
         faction: 'bandits', squadId: squad.id, nameKey: BANDIT_NAME_KEYS[nameCursor % BANDIT_NAME_KEYS.length], role: member.role,
         x: x, y: y, angle: angle + Math.PI, baseSpeed: stats.speed, skill: stats.skill, hunger: 60 + (nameCursor % 4) * 9,
-        weapon: member.weapon, armor: member.armor,
+        weapon: member.weapon, armor: member.armor, outfit: outfitForBandit(member.role, nameCursor), appearance: appearanceForBandit(member.role, nameCursor),
         inventory: {
           food: member.invent[0], medkit: member.invent[1], scrap: member.invent[2],
           cloth: member.role === 'leader' ? 2 : (nameCursor % 3 === 0 ? 1 : 0),
           parts: member.role === 'brute' || member.role === 'leader' ? 1 : 0,
-          weapons: [], armors: []
+          weapons: [], armors: [], outfits: []
         }
       });
       unit.ai = { patrolIndex: index % definition.patrol.length, think: rnd(0, 0.35), wait: rnd(0, 1.5), targetId: null, lastSeenX: x, lastSeenY: y, healCooldown: 0 };
@@ -472,25 +477,47 @@ function updateBanditAI(unit, dt) {
     ai.targetId = null;
     unit.attackId = null;
   }
-  // Пока идёт оклик, вся банда стоит на месте и смотрит на героя, даже между тиками ИИ.
-  if (!parley && squad.challengeUntil > 0) {
-    const challengeRange = (unit.role === 'scout' ? 285 : 248) * 1.28;
-    const challengeTarget = findUnit(squad.targetId);
-    if (squad.challengeUntil <= S.simTime && squad.alertUntil <= S.simTime) {
-      squad.challengeUntil = 0;
-      squad.challengeCooldownUntil = S.simTime + 12;
-      if (challengeTarget && isTargetable(challengeTarget)) alertSquad(unit.squadId, challengeTarget, unit);
-    } else if (challengeTarget && isTargetable(challengeTarget) && distance(unit.x, unit.y, challengeTarget.x, challengeTarget.y) <= challengeRange && squad.alertUntil <= S.simTime) {
-      ai.targetId = challengeTarget.id;
-      ai.wait = 0;
-      unit.moving = false; unit.moveSpeed = 0; unit.vx = 0; unit.vy = 0;
-      unit.angle = turnToward(unit.angle, Math.atan2(challengeTarget.y - unit.y, challengeTarget.x - unit.x), clamp(dt * 4, 0, 1));
+  if (squad.talkState === 'talking' || S.dialogue) {
+    const speaker = findUnit(squad.targetId);
+    ai.targetId = null; ai.wait = 0; unit.attackId = null;
+    unit.moving = false; unit.moveSpeed = 0; unit.vx = 0; unit.vy = 0;
+    if (speaker) unit.angle = turnToward(unit.angle, Math.atan2(speaker.y - unit.y, speaker.x - unit.x), clamp(dt * 4, 0, 1));
+    return;
+  }
+  // К герою идёт только один парламентёр. Остальные стоят и смотрят, поэтому банда не кружит вокруг цели.
+  if (!parley && squad.talkState === 'approach') {
+    const talkTarget = findUnit(squad.targetId), envoy = findUnit(squad.envoyId);
+    if (!talkTarget || !isTargetable(talkTarget) || !envoy || envoy.state !== 'active') {
+      clearSquadApproach(squad); squad.challengeCooldownUntil = S.simTime + 10; squad.targetId = null; ai.targetId = null;
       return;
-    } else {
-      squad.challengeUntil = 0;
-      squad.targetId = null;
-      ai.targetId = null;
     }
+    if (squad.challengeUntil <= S.simTime && squad.alertUntil <= S.simTime) {
+      clearSquadApproach(squad); squad.challengeCooldownUntil = S.simTime + 18;
+      alertSquad(squad.id, talkTarget, envoy);
+      return;
+    }
+    ai.targetId = talkTarget.id; ai.wait = 0; unit.attackId = null;
+    if (unit.id === envoy.id) {
+      const dist = distance(unit.x, unit.y, talkTarget.x, talkTarget.y);
+      if (dist <= TALK_DISTANCE + talkTarget.radius) {
+        unit.moving = false; unit.moveSpeed = 0; unit.vx = 0; unit.vy = 0;
+        unit.angle = Math.atan2(talkTarget.y - unit.y, talkTarget.x - unit.x);
+        startDialogue(unit);
+        return;
+      }
+      if (dist < (squad.approachBestDistance === undefined ? Infinity : squad.approachBestDistance) - 2) {
+        squad.approachBestDistance = dist; squad.approachStuck = 0;
+      } else {
+        squad.approachStuck = (squad.approachStuck || 0) + dt;
+        // Если на пути камень и парламентёр не может приблизиться, разговор всё равно начинается на дистанции оклика.
+        if (squad.approachStuck > 2.1 && dist <= 320) { startDialogue(unit); return; }
+      }
+      moveToward(unit, talkTarget.x, talkTarget.y, dt, 0.98, Math.max(18, TALK_DISTANCE - 8));
+      return;
+    }
+    unit.moving = false; unit.moveSpeed = 0; unit.vx = 0; unit.vy = 0;
+    unit.angle = turnToward(unit.angle, Math.atan2(talkTarget.y - unit.y, talkTarget.x - unit.x), clamp(dt * 4, 0, 1));
+    return;
   }
   let target = null;
   if (squad.alertUntil > S.simTime && squad.targetId) {
@@ -500,22 +527,16 @@ function updateBanditAI(unit, dt) {
     }
   }
   if (!parley && !target && ai.think <= 0) {
-    ai.think = rnd(0.3, 0.48);
-    let nearest = null;
-    let nearestDist = unit.role === 'scout' ? 285 : 248;
-    S.units.forEach(function findTarget(candidate) {
-      if (candidate.faction !== 'player' || !isTargetable(candidate)) return;
-      const dist = distance(unit.x, unit.y, candidate.x, candidate.y);
-      if (dist < nearestDist) { nearest = candidate; nearestDist = dist; }
-    });
-    if (nearest) {
-      if (squad.challengeCooldownUntil > S.simTime && squad.alertUntil <= S.simTime) {
-        alertSquad(unit.squadId, nearest, null);
-        target = nearest;
-      } else {
-        beginBanditChallenge(squad, nearest);
-        target = nearest;
-      }
+    ai.think = rnd(0.34, 0.52);
+    if (!squad.talkState && !parley && (squad.challengeCooldownUntil || 0) <= S.simTime && squad.alertUntil <= S.simTime) {
+      let nearest = null;
+      let nearestDist = unit.role === 'scout' ? 285 : 248;
+      S.units.forEach(function findTarget(candidate) {
+        if (candidate.faction !== 'player' || !isTargetable(candidate)) return;
+        const dist = distance(unit.x, unit.y, candidate.x, candidate.y);
+        if (dist < nearestDist) { nearest = candidate; nearestDist = dist; }
+      });
+      if (nearest && beginBanditChallenge(squad, nearest)) return;
     }
   }
   if (target) {

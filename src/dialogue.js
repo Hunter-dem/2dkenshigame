@@ -7,7 +7,8 @@ import { alertSquad, getSquadMembers } from './squads.js';
 import { getHero, getLevelInfo, grantXP } from './progression.js';
 
 export const DIALOGUE_RANGE = 340;
-export const CHALLENGE_DURATION = 8;
+export const CHALLENGE_DURATION = 13;
+export const TALK_DISTANCE = 58;
 export const SOLO_FALL_RECOVERY = 12;
 
 function activeSquadMembers(squad) {
@@ -19,7 +20,7 @@ export function isParleyActive(squad) {
 }
 
 export function isChallengeActive(squad) {
-  return !!squad && squad.challengeUntil > S.simTime && squad.alertUntil <= S.simTime;
+  return !!squad && squad.talkState === 'approach' && squad.challengeUntil > S.simTime && squad.alertUntil <= S.simTime;
 }
 
 export function canTalkToBandit(unit) {
@@ -43,21 +44,43 @@ export function findTalkTarget() {
 
 export function beginBanditChallenge(squad, target) {
   if (!squad || !target || squad.alertUntil > S.simTime || squad.brokenUntil > S.simTime) return false;
+  // Пока банда уже идёт на разговор или пережидает паузу, повторный оклик не создаётся.
+  if (S.dialogue || isParleyActive(squad) || squad.talkState || squad.challengeUntil > S.simTime || (squad.challengeCooldownUntil || 0) > S.simTime) return false;
+  const members = activeSquadMembers(squad);
+  if (!members.length) return false;
+  let envoy = members.find(function leaderFirst(member) { return member.role === 'leader'; }) || null;
+  if (!envoy) {
+    envoy = members.reduce(function closest(best, member) {
+      return !best || distance(member.x, member.y, target.x, target.y) < distance(best.x, best.y, target.x, target.y) ? member : best;
+    }, null);
+  }
+  squad.talkState = 'approach';
+  squad.envoyId = envoy.id;
   squad.challengeUntil = S.simTime + CHALLENGE_DURATION;
   squad.targetId = target.id;
   squad.alertUntil = 0;
   squad.lastAlertX = target.x;
   squad.lastAlertY = target.y;
-  getSquadMembers(squad).forEach(function warnMember(member) {
+  squad.approachBestDistance = distance(envoy.x, envoy.y, target.x, target.y);
+  squad.approachStuck = 0;
+  getSquadMembers(squad).forEach(function warnMember(member, index) {
     if (!member.ai) return;
     member.ai.targetId = null;
     member.ai.wait = 0;
-    member.ai.think = Math.min(member.ai.think, 0.16);
+    member.ai.think = 0.45 + index * 0.06;
     member.attackId = null;
   });
-  pushLog('log.banditsChallenge', { squad: t('squads.' + squad.id) }, 'normal');
-  showToast('toast.banditsChallenge', null, 'normal');
+  pushLog('log.banditApproaching', { squad: t('squads.' + squad.id) }, 'normal');
+  showToast('toast.banditApproaching', null, 'normal');
   return true;
+}
+
+export function clearSquadApproach(squad) {
+  if (!squad) return;
+  squad.talkState = null;
+  squad.envoyId = null;
+  squad.challengeUntil = 0;
+  squad.approachStuck = 0;
 }
 
 export function startDialogue(unitId) {
@@ -71,6 +94,11 @@ export function startDialogue(unitId) {
   if (squad.alertUntil > S.simTime) { showToast('toast.banditsHostile', null, 'danger'); return false; }
   if (isParleyActive(squad)) { showToast('toast.parleyActive', { seconds: Math.ceil(squad.parleyUntil - S.simTime) }, 'good'); return false; }
   hero.order = null; hero.attackId = null; hero.moving = false; hero.vx = 0; hero.vy = 0;
+  squad.talkState = 'talking'; squad.envoyId = bandit.id; squad.challengeUntil = 0;
+  getSquadMembers(squad).forEach(function freezeMember(member) {
+    member.moving = false; member.moveSpeed = 0; member.vx = 0; member.vy = 0; member.attackId = null;
+    if (member.ai) { member.ai.targetId = null; member.ai.wait = 0; }
+  });
   S.dialogue = { banditId: bandit.id, node: 'start', resultKey: '', resultTone: '', hostile: false };
   S.dialogueWasPaused = S.paused;
   S.paused = true;
@@ -80,6 +108,12 @@ export function startDialogue(unitId) {
 
 export function closeDialogue() {
   if (!S.dialogue) return;
+  const bandit = findUnit(S.dialogue.banditId), squad = bandit ? S.squads[bandit.squadId] : null;
+  if (squad && !isParleyActive(squad) && squad.alertUntil <= S.simTime) {
+    clearSquadApproach(squad);
+    squad.challengeCooldownUntil = S.simTime + 26;
+    squad.targetId = null;
+  }
   S.dialogue = null;
   S.paused = S.gameEnded ? true : !!S.dialogueWasPaused;
   S.dialogueWasPaused = false;
@@ -87,7 +121,7 @@ export function closeDialogue() {
 }
 
 export function tributeCost(squad) {
-  return Math.max(2, activeSquadMembers(squad).length * 2);
+  return Math.max(2, activeSquadMembers(squad).length * 2 - 1);
 }
 
 export function peaceChance(hero, squad) {
@@ -105,6 +139,7 @@ export function intimidateChance(hero, squad) {
 
 function makeTruce(squad, seconds, hero, xp, reasonKey) {
   squad.parleyUntil = S.simTime + seconds;
+  squad.talkState = null; squad.envoyId = null;
   squad.challengeUntil = 0;
   squad.challengeCooldownUntil = 0;
   squad.alertUntil = 0;
@@ -125,6 +160,7 @@ function makeTruce(squad, seconds, hero, xp, reasonKey) {
 
 function makeHostile(squad, bandit, hero) {
   squad.parleyUntil = 0;
+  squad.talkState = null; squad.envoyId = null;
   squad.challengeUntil = 0;
   squad.challengeCooldownUntil = S.simTime + 30;
   alertSquad(squad.id, hero, bandit);

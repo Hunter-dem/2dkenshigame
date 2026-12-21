@@ -14,7 +14,6 @@ import {
   getWorldCanvas, screenToWorld, clampCamera
 } from './renderer.js';
 import { showToast } from './fx.js';
-import { canTalkToBandit } from './dialogue.js';
 
 const { camera, view, pointer, keys } = S;
 let canvas = null;
@@ -60,11 +59,20 @@ export function pickAtWorld(x, y) {
   let bestActive = null, bestActiveDist = Infinity, bestDown = null, bestDownDist = Infinity;
   S.units.forEach(function pickUnit(unit) {
     if (unit.carriedById) return;
-    const dist = distance(x, y, unit.x, unit.y);
     if (unit.state === 'active') {
-      const limit = unit.radius + pad + 2;
-      if (dist <= limit && dist < bestActiveDist) { bestActive = unit; bestActiveDist = dist; }
-    } else if (dist <= 21 + pad && dist < bestDownDist) { bestDown = unit; bestDownDist = dist; }
+      const height = unit.role === 'brute' ? 114 : unit.role === 'leader' ? 110 : unit.role === 'scout' ? 97 : 104;
+      const halfWidth = (unit.role === 'brute' ? 28 : 24) + pad;
+      if (x >= unit.x - halfWidth && x <= unit.x + halfWidth && y >= unit.y - height - pad && y <= unit.y + 10 + pad) {
+        const score = Math.abs(y - (unit.y - height * 0.45)) + Math.abs(x - unit.x) * 0.25;
+        if (score < bestActiveDist) { bestActive = unit; bestActiveDist = score; }
+      }
+    } else {
+      const dx = x - unit.x, dy = y - unit.y, along = dx * Math.cos(unit.angle) + dy * Math.sin(unit.angle), perp = Math.abs(-dx * Math.sin(unit.angle) + dy * Math.cos(unit.angle));
+      if (along >= -12 - pad && along <= 100 + pad && perp <= 26 + pad) {
+        const score = perp + Math.max(0, along - 36) * 0.15;
+        if (score < bestDownDist) { bestDown = unit; bestDownDist = score; }
+      }
+    }
   });
   if (bestDown && !bestActive) return { kind: 'unit', id: bestDown.id };
   if (bestActive) return { kind: 'unit', id: bestActive.id };
@@ -109,7 +117,7 @@ function renderCursorTip() {
       else {
         const squadState = S.squads[object.squadId];
         const morale = squadState ? Math.round(squadState.morale === undefined ? 100 : squadState.morale) : 100;
-        note = t('tip.activeEnemy', { squad: getSquadLabel(object) }) + (squadState && squadState.brokenUntil > S.simTime ? ' · ' + t('status.routing') : ' · ' + t('tip.morale', { morale: morale })) + ' · ' + t(canTalkToBandit(object) ? 'tip.talkBandit' : 'tip.talkBanditFar');
+        note = t('tip.activeEnemy', { squad: getSquadLabel(object) }) + (squadState && squadState.brokenUntil > S.simTime ? ' · ' + t('status.routing') : ' · ' + t('tip.morale', { morale: morale }));
       }
     } else {
       title = t(object.state === 'dead' ? 'tip.downedDead' : 'tip.downedComa', { name: unitName(object) });
@@ -142,7 +150,7 @@ export function refreshPointer() {
   renderCursorTip();
   if (!canvas) return;
   if (pointer.panning) canvas.style.cursor = 'grabbing';
-  else if (S.hovered && S.hovered.kind === 'unit') { const unit = getHitObject(S.hovered); canvas.style.cursor = unit && unit.state === 'active' && unit.faction === 'bandits' ? (canTalkToBandit(unit) ? 'pointer' : 'crosshair') : 'pointer'; }
+  else if (S.hovered && S.hovered.kind === 'unit') { const unit = getHitObject(S.hovered); canvas.style.cursor = unit && unit.state === 'active' && unit.faction === 'bandits' && S.squads[unit.squadId] && S.squads[unit.squadId].alertUntil > S.simTime ? 'crosshair' : 'pointer'; }
   else if (S.hovered) canvas.style.cursor = 'pointer';
   else canvas.style.cursor = pointer.down ? 'crosshair' : 'default';
 }
@@ -231,8 +239,8 @@ function onPointerDown(event) {
 function onPointerMove(event) {
   updatePointerFromEvent(event);
   if (!pointer.down) return;
-  const dx = pointer.x - pointer.startX, dy = pointer.y - pointer.startY;
-  if (pointer.panning) { camera.x = pointer.panStartCamX - dx / camera.zoom; camera.y = pointer.panStartCamY - dy / camera.zoom; clampCamera(); return; }
+    const dx = pointer.x - pointer.startX, dy = pointer.y - pointer.startY;
+  if (pointer.panning) { camera.follow = false; camera.x = pointer.panStartCamX - dx / camera.zoom; camera.y = pointer.panStartCamY - dy / camera.zoom; clampCamera(); return; }
   if (pointer.button === 0 && Math.hypot(dx, dy) > 5) {
     if (!pointer.moved) window.clearTimeout(touchHoldTimer);
     pointer.moved = true; pointer.selecting = true; pointer.box.x0 = pointer.startX; pointer.box.y0 = pointer.startY; pointer.box.x1 = pointer.x; pointer.box.y1 = pointer.y;
@@ -242,7 +250,12 @@ function onPointerMove(event) {
 function finalizeSelectionBox() {
   const a = screenToWorld(pointer.box.x0, pointer.box.y0), b = screenToWorld(pointer.box.x1, pointer.box.y1);
   const minX = Math.min(a.x, b.x), maxX = Math.max(a.x, b.x), minY = Math.min(a.y, b.y), maxY = Math.max(a.y, b.y), found = [];
-  S.units.forEach(function inBox(unit) { if (unit.faction === 'player' && !unit.carriedById && unit.x >= minX && unit.x <= maxX && unit.y >= minY && unit.y <= maxY) found.push(unit.id); });
+  S.units.forEach(function inBox(unit) {
+    if (unit.faction !== 'player' || unit.carriedById) return;
+    const overlapsX = unit.x + 25 >= minX && unit.x - 25 <= maxX;
+    const overlapsY = unit.y + 9 >= minY && unit.y - 105 <= maxY;
+    if (overlapsX && overlapsY) found.push(unit.id);
+  });
   if (pointer.shift) found.forEach(function add(id) { if (S.selection.indexOf(id) === -1) S.selection.push(id); });
   else { S.selection.length = 0; found.forEach(function push(id) { S.selection.push(id); }); }
   if (found.length) S.focusPlayerId = found[found.length - 1];
@@ -269,7 +282,9 @@ function onWheel(event) {
   if (S.mode !== 'game' || S.helpOpen || S.settingsOpen || S.inventoryOpen || S.gameEnded || S.dialogue) return;
   updatePointerFromEvent(event); const before = screenToWorld(pointer.x, pointer.y);
   camera.zoom = clamp(camera.zoom * Math.exp(-event.deltaY * 0.0011), ZOOM_MIN, ZOOM_MAX);
-  const after = screenToWorld(pointer.x, pointer.y); camera.x += before.x - after.x; camera.y += before.y - after.y; clampCamera(); event.preventDefault();
+  if (camera.follow) { const hero = activeSelectedUnits()[0] || S.units.find(function player(unit) { return unit.faction === 'player' && unit.state !== 'dead'; }); if (hero) { camera.x = hero.x; camera.y = hero.y - 30; } }
+  else { const after = screenToWorld(pointer.x, pointer.y); camera.x += before.x - after.x; camera.y += before.y - after.y; }
+  clampCamera(); event.preventDefault();
 }
 
 export function focusCameraOnSelection() {
@@ -277,7 +292,8 @@ export function focusCameraOnSelection() {
   if (!list.length) list = S.units.filter(function alive(unit) { return unit.faction === 'player' && unit.state !== 'dead'; });
   if (!list.length) return;
   camera.x = list.reduce(function sum(total, unit) { return total + unit.x; }, 0) / list.length;
-  camera.y = list.reduce(function sum(total, unit) { return total + unit.y; }, 0) / list.length;
+  camera.y = list.reduce(function sum(total, unit) { return total + unit.y; }, 0) / list.length - 30;
+  camera.follow = true;
   clampCamera();
 }
 
@@ -286,6 +302,7 @@ export function updateCameraFromKeys(dt) {
   let dx = 0, dy = 0;
   if (keys.KeyW || keys.ArrowUp) dy -= 1; if (keys.KeyS || keys.ArrowDown) dy += 1; if (keys.KeyA || keys.ArrowLeft) dx -= 1; if (keys.KeyD || keys.ArrowRight) dx += 1;
   if (!dx && !dy) return;
+  camera.follow = false;
   const length = Math.hypot(dx, dy) || 1, speed = 560 / camera.zoom;
   camera.x += dx / length * speed * dt; camera.y += dy / length * speed * dt; clampCamera();
 }
@@ -319,7 +336,6 @@ function onKeyDown(event) {
     event.preventDefault(); return;
   }
   if (code === 'KeyI' || code === 'Tab') { event.preventDefault(); S.actions.openInventory(); }
-  else if (code === 'KeyE') { event.preventDefault(); S.actions.talkNearest(); }
   else if (code === 'KeyQ') S.actions.handleCommand('medkit');
   else if (code === 'KeyR') S.actions.handleCommand('eat');
   else if (code === 'KeyG') S.actions.handleCommand('lootAll');
@@ -332,6 +348,7 @@ function onKeyUp(event) { keys[event.code] = false; }
 
 function updateCameraFromMinimapEvent(event) {
   const rect = minimap.getBoundingClientRect();
+  camera.follow = false;
   camera.x = clamp((event.clientX - rect.left) / rect.width, 0, 1) * WORLD.w;
   camera.y = clamp((event.clientY - rect.top) / rect.height, 0, 1) * WORLD.h;
   clampCamera();

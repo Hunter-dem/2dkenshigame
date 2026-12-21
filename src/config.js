@@ -12,8 +12,9 @@ export const FIXED_DT = 1 / 60;
 export const MAX_STEP_COUNT = 8;
 export const BASE_CARRY_LIMIT = 24;
 export const COMA_DURATION = 85;
-export const ZOOM_MIN = 0.55;
-export const ZOOM_MAX = 1.45;
+export const ZOOM_MIN = 1.02;
+export const ZOOM_MAX = 2.05;
+export const CAMERA_START_ZOOM = 1.38;
 export const START_POSITION = Object.freeze({ x: 1156 * (6240 / 3600), y: 1322 * (6240 / 3600) });
 
 export const SAVE_KEY = 'ashes.save.v2';
@@ -100,6 +101,53 @@ export const ARMORS = Object.freeze({
     armor: { head: 0.2, torso: 0.39, larm: 0.2, rarm: 0.2, lleg: 0.2, rleg: 0.2 }
   }
 });
+
+// Одежда меняет силуэт и вес, а защиту по-прежнему даёт броня выше.
+export const OUTFITS = Object.freeze({
+  wraith: { id: 'wraith', nameKey: 'outfit.wraith.name', noteKey: 'outfit.wraith.note', weight: 3.1, starter: true },
+  traveler: { id: 'traveler', nameKey: 'outfit.traveler.name', noteKey: 'outfit.traveler.note', weight: 2.8, starter: true },
+  rags: { id: 'rags', nameKey: 'outfit.rags.name', noteKey: 'outfit.rags.note', weight: 1.6, starter: true },
+  hide: { id: 'hide', nameKey: 'outfit.hide.name', noteKey: 'outfit.hide.note', weight: 3.4, starter: true },
+  scrap: { id: 'scrap', nameKey: 'outfit.scrap.name', noteKey: 'outfit.scrap.note', weight: 5.2 },
+  raider: { id: 'raider', nameKey: 'outfit.raider.name', noteKey: 'outfit.raider.note', weight: 2.2 },
+  brute: { id: 'brute', nameKey: 'outfit.brute.name', noteKey: 'outfit.brute.note', weight: 4.4 },
+  leader: { id: 'leader', nameKey: 'outfit.leader.name', noteKey: 'outfit.leader.note', weight: 4.8 }
+});
+export const OUTFIT_IDS = Object.freeze(Object.keys(OUTFITS));
+export const STARTING_OUTFITS = Object.freeze(['wraith', 'traveler', 'rags', 'hide']);
+
+export const HAIRSTYLES = Object.freeze({
+  shaved: { id: 'shaved', nameKey: 'hair.shaved.name', swatch: '#2d2622' },
+  mohawk: { id: 'mohawk', nameKey: 'hair.mohawk.name', swatch: '#3e2c22' },
+  wolf: { id: 'wolf', nameKey: 'hair.wolf.name', swatch: '#171718' },
+  knot: { id: 'knot', nameKey: 'hair.knot.name', swatch: '#54372a' },
+  dreads: { id: 'dreads', nameKey: 'hair.dreads.name', swatch: '#40332d' },
+  raven: { id: 'raven', nameKey: 'hair.raven.name', swatch: '#141516' },
+  storm: { id: 'storm', nameKey: 'hair.storm.name', swatch: '#151617' },
+  swept: { id: 'swept', nameKey: 'hair.swept.name', swatch: '#161718' }
+});
+export const HAIR_COLORS = Object.freeze({
+  soot: { id: 'soot', nameKey: 'hairColor.soot', swatch: '#171718' },
+  umber: { id: 'umber', nameKey: 'hairColor.umber', swatch: '#3e2c22' },
+  rust: { id: 'rust', nameKey: 'hairColor.rust', swatch: '#633529' },
+  ash: { id: 'ash', nameKey: 'hairColor.ash', swatch: '#716e67' },
+  bone: { id: 'bone', nameKey: 'hairColor.bone', swatch: '#b0a48e' }
+});
+export const SKIN_TONES = Object.freeze({
+  ashen: { id: 'ashen', nameKey: 'skin.ashen', swatch: '#c8ae99' },
+  weathered: { id: 'weathered', nameKey: 'skin.weathered', swatch: '#b28a6e' },
+  swarthy: { id: 'swarthy', nameKey: 'skin.swarthy', swatch: '#8e684f' },
+  deep: { id: 'deep', nameKey: 'skin.deep', swatch: '#6d503d' }
+});
+export const EYE_COLORS = Object.freeze({
+  grey: { id: 'grey', nameKey: 'eyes.grey', swatch: '#7c8886' },
+  amber: { id: 'amber', nameKey: 'eyes.amber', swatch: '#ad7a3d' },
+  green: { id: 'green', nameKey: 'eyes.green', swatch: '#617b5a' },
+  brown: { id: 'brown', nameKey: 'eyes.brown', swatch: '#543621' },
+  blue: { id: 'blue', nameKey: 'eyes.blue', swatch: '#4a98bd' }
+});
+
+export const DEFAULT_APPEARANCE = Object.freeze({ hair: 'raven', hairColor: 'soot', skin: 'weathered', eyes: 'blue' });
 
 export const ROLE_BODIES = Object.freeze({
   drifter: { head: 64, torso: 118, larm: 80, rarm: 80, lleg: 94, rleg: 94 },

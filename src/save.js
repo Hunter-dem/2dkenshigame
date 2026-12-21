@@ -1,26 +1,28 @@
 // Настройки и автосохранение партии в localStorage.
 import { S, emptyInventory } from './state.js';
-import { WORLD, SAVE_KEY, SETTINGS_KEY, VALID_LANGS, VALID_THEMES, PARTS } from './config.js';
+import { WORLD, SAVE_KEY, SETTINGS_KEY, VALID_LANGS, VALID_THEMES, PARTS, STARTING_OUTFITS } from './config.js';
 import { replaceArray } from './utils.js';
 import { ensureProgression } from './progression.js';
+import { normalizeAppearance, normalizeOutfit, defaultOutfitForUnit } from './appearance.js';
 
 export function loadSettings() {
   try {
     const raw = window.localStorage.getItem(SETTINGS_KEY);
-    if (!raw) return { lang: 'ru', theme: VALID_THEMES[0] };
+    if (!raw) return { lang: 'ru', theme: VALID_THEMES[0], starterOutfit: STARTING_OUTFITS[0] };
     const parsed = JSON.parse(raw);
     return {
       lang: VALID_LANGS.includes(parsed.lang) ? parsed.lang : 'ru',
-      theme: VALID_THEMES[0]
+      theme: VALID_THEMES[0],
+      starterOutfit: STARTING_OUTFITS.includes(parsed.starterOutfit) ? parsed.starterOutfit : STARTING_OUTFITS[0]
     };
   } catch (error) {
-    return { lang: 'ru', theme: VALID_THEMES[0] };
+    return { lang: 'ru', theme: VALID_THEMES[0], starterOutfit: STARTING_OUTFITS[0] };
   }
 }
 
 export function saveSettings(settings) {
   try {
-    window.localStorage.setItem(SETTINGS_KEY, JSON.stringify({ lang: settings.lang, theme: settings.theme }));
+    window.localStorage.setItem(SETTINGS_KEY, JSON.stringify({ lang: settings.lang, theme: settings.theme, starterOutfit: settings.starterOutfit }));
   } catch (error) {
     // Приватный режим может запрещать запись, игра продолжает работать без сохранения настроек.
   }
@@ -91,10 +93,15 @@ export function applySaveData(data) {
   const keptPlayer = savedUnits.find(function mainHero(unit) { return unit.faction === 'player' && unit.id === 'p_kai'; }) || savedUnits.find(function firstPlayer(unit) { return unit.faction === 'player'; });
   replaceArray(S.units, savedUnits.filter(function keepSingleHero(unit) { return unit.faction !== 'player' || unit === keptPlayer; }));
   if (keptPlayer) ensureProgression(keptPlayer);
-  S.units.forEach(function normalizeUnit(unit) {
+  S.units.forEach(function normalizeUnit(unit, unitIndex) {
     unit.inventory = Object.assign(emptyInventory(), unit.inventory || {});
     if (!Array.isArray(unit.inventory.weapons)) unit.inventory.weapons = [];
     if (!Array.isArray(unit.inventory.armors)) unit.inventory.armors = [];
+    if (!Array.isArray(unit.inventory.outfits)) unit.inventory.outfits = [];
+    unit.outfit = normalizeOutfit(unit.outfit, defaultOutfitForUnit(unit, unitIndex));
+    unit.appearance = unit.faction === 'player'
+      ? normalizeAppearance(unit.appearance)
+      : normalizeAppearance(unit.appearance, unit.paletteSeed || unit.id);
     PARTS.forEach(function ensurePart(part) {
       if (!unit.parts || !unit.parts[part]) {
         unit.parts = unit.parts || {};
@@ -108,6 +115,9 @@ export function applySaveData(data) {
   (data.containers || []).forEach(function addContainer(container) {
     container.kind = 'container';
     container.loot = Object.assign(emptyInventory(), container.loot || {});
+    if (!Array.isArray(container.loot.weapons)) container.loot.weapons = [];
+    if (!Array.isArray(container.loot.armors)) container.loot.armors = [];
+    if (!Array.isArray(container.loot.outfits)) container.loot.outfits = [];
     S.containers.push(container);
   });
   replaceArray(S.limbs, data.limbs || []);
@@ -118,6 +128,12 @@ export function applySaveData(data) {
     S.squads[key] = data.squads[key];
     if (S.squads[key].morale === undefined) S.squads[key].morale = 100;
     if (S.squads[key].brokenUntil === undefined) S.squads[key].brokenUntil = 0;
+    if (S.squads[key].challengeCooldownUntil === undefined) S.squads[key].challengeCooldownUntil = 0;
+    if (S.squads[key].parleyUntil === undefined) S.squads[key].parleyUntil = 0;
+    // Диалог не сохраняется вместе с партией: после загрузки банда спокойно продолжает патруль.
+    S.squads[key].talkState = null;
+    S.squads[key].envoyId = null;
+    S.squads[key].challengeUntil = 0;
   });
   if (keptPlayer) S.squads.player = { id: 'player', faction: 'player', memberIds: [keptPlayer.id] };
   S.simTime = data.simTime || 0;
@@ -136,8 +152,9 @@ export function applySaveData(data) {
   if (data.camera) {
     S.camera.x = data.camera.x;
     S.camera.y = data.camera.y;
-    S.camera.zoom = data.camera.zoom || 0.9;
+    S.camera.zoom = data.camera.zoom || 1.38;
   }
+  S.camera.follow = true;
   S.particles.length = 0;
   S.floaters.length = 0;
   S.ui.logVersion = S.logs.length;

@@ -965,3 +965,83 @@
     transition: none;
   }
 }
+
+/* Выбор стартовой одежды героя прямо в главном меню. */
+.menu-outfit-setting {
+  margin-top: 19px;
+}
+
+.menu-outfit-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.menu-outfit-card {
+  display: grid;
+  min-width: 0;
+  min-height: 126px;
+  justify-items: stretch;
+  gap: 5px;
+  padding: 5px 5px 7px;
+  border: 1px solid var(--line);
+  background: linear-gradient(165deg, rgba(37, 49, 55, 0.56), rgba(5, 6, 7, 0.86));
+  color: var(--ash);
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, transform 140ms ease;
+}
+
+.menu-outfit-card:hover {
+  border-color: var(--line-strong);
+  transform: translateY(-2px);
+}
+
+.menu-outfit-card img {
+  display: block;
+  width: 100%;
+  height: 80px;
+  object-fit: contain;
+  filter: drop-shadow(0 6px 7px rgba(0, 0, 0, 0.68));
+}
+
+.menu-outfit-card span {
+  display: block;
+  color: var(--bone);
+  font-family: var(--condensed);
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.035em;
+  line-height: 1.15;
+  min-height: 27px;
+  text-align: center;
+  text-transform: uppercase;
+  white-space: normal;
+}
+
+.menu-outfit-card.active {
+  border-color: var(--ochre-soft);
+  background: linear-gradient(165deg, rgba(82, 110, 122, 0.5), rgba(8, 10, 11, 0.9));
+  box-shadow: inset 0 -2px 0 var(--ochre-soft), 0 0 24px rgba(107, 143, 158, 0.12);
+}
+
+.menu-outfit-note {
+  min-height: 34px;
+  margin: 8px 0 0;
+  color: var(--ash);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+@media (max-width: 680px) {
+  .menu-outfit-card {
+    min-height: 118px;
+  }
+
+  .menu-outfit-card img {
+    height: 72px;
+  }
+
+  .menu-outfit-card span {
+    font-size: 11px;
+  }
+}

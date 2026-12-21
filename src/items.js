@@ -1,6 +1,6 @@
 // Инвентарь, вес, переноска тел и операции обыска.
 import { S, findUnit, getLootSource, nextIdValue, inventory } from './state.js';
-import { ITEM_INFO, WEAPONS, ARMORS, PARTS, BASE_CARRY_LIMIT, WORLD } from './config.js';
+import { ITEM_INFO, WEAPONS, ARMORS, OUTFITS, PARTS, BASE_CARRY_LIMIT, WORLD } from './config.js';
 import { distance } from './utils.js';
 import { t } from './i18n.js';
 import { pushLog, showToast, addFloater, spawnDustPuff } from './fx.js';
@@ -20,8 +20,12 @@ export function getCorpseWeight(unit) {
   inv.armors.forEach(function addArmor(armorId) {
     weight += (ARMORS[armorId] || ARMORS.none).weight;
   });
+  (inv.outfits || []).forEach(function addOutfit(outfitId) {
+    weight += (OUTFITS[outfitId] || OUTFITS.wraith).weight;
+  });
   if (unit.weapon) weight += (WEAPONS[unit.weapon] || WEAPONS.fists).weight;
   if (unit.armor) weight += (ARMORS[unit.armor] || ARMORS.none).weight;
+  if (unit.outfit) weight += (OUTFITS[unit.outfit] || OUTFITS.wraith).weight;
   return weight;
 }
 
@@ -39,8 +43,12 @@ export function getCarryWeight(unit) {
   inv.armors.forEach(function addArmor(armorId) {
     weight += (ARMORS[armorId] || ARMORS.none).weight;
   });
+  (inv.outfits || []).forEach(function addOutfit(outfitId) {
+    weight += (OUTFITS[outfitId] || OUTFITS.wraith).weight;
+  });
   if (unit.weapon) weight += (WEAPONS[unit.weapon] || WEAPONS.fists).weight;
   if (unit.armor) weight += (ARMORS[unit.armor] || ARMORS.none).weight;
+  if (unit.outfit) weight += (OUTFITS[unit.outfit] || OUTFITS.wraith).weight;
   if (unit.carriedCorpseId) {
     const corpse = findUnit(unit.carriedCorpseId);
     if (corpse) weight += getCorpseWeight(corpse);
@@ -153,6 +161,21 @@ export function getLootEntries(source) {
       count: 1, weight: armor.weight, type: 'armor', armorId: armorId, index: index
     });
   });
+  if (source.kind === 'unit' && source.outfit && OUTFITS[source.outfit]) {
+    const outfit = OUTFITS[source.outfit];
+    result.push({
+      key: 'outfit:equip', label: t(outfit.nameKey), note: t('loot.noteOutfit', { weight: outfit.weight.toFixed(1) }),
+      count: 1, weight: outfit.weight, type: 'outfit', outfitId: outfit.id
+    });
+  }
+  (bag.outfits || []).forEach(function addBagOutfit(outfitId, index) {
+    const outfit = OUTFITS[outfitId];
+    if (!outfit) return;
+    result.push({
+      key: 'outfit:bag:' + index, label: t(outfit.nameKey), note: t('loot.noteOutfit', { weight: outfit.weight.toFixed(1) }),
+      count: 1, weight: outfit.weight, type: 'outfit', outfitId: outfitId, index: index
+    });
+  });
   return result;
 }
 
@@ -194,6 +217,24 @@ export function giveArmorToUnit(unit, armorId) {
   } else {
     unit.inventory.armors.push(armorId);
   }
+}
+
+export function giveOutfitToUnit(unit, outfitId) {
+  if (!unit || !OUTFITS[outfitId]) return false;
+  if (!Array.isArray(unit.inventory.outfits)) unit.inventory.outfits = [];
+  unit.inventory.outfits.push(outfitId);
+  return true;
+}
+
+export function equipOwnedOutfit(unit, outfitId) {
+  if (!unit || !OUTFITS[outfitId] || !Array.isArray(unit.inventory.outfits)) return false;
+  if (unit.outfit === outfitId) return false;
+  const index = unit.inventory.outfits.indexOf(outfitId);
+  if (index === -1) return false;
+  unit.inventory.outfits.splice(index, 1);
+  if (unit.outfit) unit.inventory.outfits.push(unit.outfit);
+  unit.outfit = outfitId;
+  return true;
 }
 
 export function canLootAtRange(source, taker) {
@@ -243,6 +284,20 @@ export function takeLootEntry(source, taker, key, quiet) {
     if (!armorId || !ARMORS[armorId]) return false;
     giveArmorToUnit(taker, armorId);
     takenLabel = t(ARMORS[armorId].nameKey);
+  } else if (partsKey[0] === 'outfit') {
+    let outfitId = null;
+    if (partsKey[1] === 'equip') {
+      if (source.kind !== 'unit' || !source.outfit) return false;
+      outfitId = source.outfit;
+      source.outfit = null;
+    } else if (partsKey[1] === 'bag') {
+      const index = Number(partsKey[2]);
+      if (!Array.isArray(bag.outfits) || !Number.isInteger(index) || index < 0 || index >= bag.outfits.length) return false;
+      outfitId = bag.outfits.splice(index, 1)[0];
+    }
+    if (!outfitId || !OUTFITS[outfitId]) return false;
+    giveOutfitToUnit(taker, outfitId);
+    takenLabel = t(OUTFITS[outfitId].nameKey);
   }
   if (source.kind === 'container') source.depleted = getLootEntries(source).length === 0;
   if (takenLabel) grantXP(taker, partsKey[0] === 'item' ? 3 : 10, 'loot');

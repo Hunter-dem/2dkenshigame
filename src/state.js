@@ -1,5 +1,5 @@
 // Единое изменяемое состояние. Массивы и объекты камеры переиспользуются при загрузке.
-import { WEAPONS, ARMORS, WORLD } from './config.js';
+import { WEAPONS, ARMORS, WORLD, CAMERA_START_ZOOM } from './config.js';
 
 export const S = {
   mode: 'menu',
@@ -40,7 +40,8 @@ export const S = {
   camera: {
     x: 2003,
     y: 2291,
-    zoom: 0.9
+    zoom: CAMERA_START_ZOOM,
+    follow: true
   },
   view: {
     w: window.innerWidth,
@@ -71,7 +72,8 @@ export const S = {
   keys: Object.create(null),
   settings: {
     lang: 'ru',
-    theme: 'black'
+    theme: 'black',
+    starterOutfit: 'wraith'
   },
   actions: {},
   save: {
@@ -124,10 +126,10 @@ export function nextIdValue(prefix) {
 }
 
 export function emptyInventory() {
-  return { food: 0, medkit: 0, scrap: 0, cloth: 0, parts: 0, weapons: [], armors: [] };
+  return { food: 0, medkit: 0, scrap: 0, cloth: 0, parts: 0, weapons: [], armors: [], outfits: [] };
 }
 
-export function inventory(food, medkit, scrap, weapons, armors, cloth, parts) {
+export function inventory(food, medkit, scrap, weapons, armors, cloth, parts, outfits) {
   return {
     food: food || 0,
     medkit: medkit || 0,
@@ -135,7 +137,8 @@ export function inventory(food, medkit, scrap, weapons, armors, cloth, parts) {
     cloth: cloth || 0,
     parts: parts || 0,
     weapons: (weapons || []).slice(),
-    armors: (armors || []).slice()
+    armors: (armors || []).slice(),
+    outfits: (outfits || []).slice()
   };
 }
 

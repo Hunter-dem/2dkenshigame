@@ -771,6 +771,14 @@
   box-shadow: 0 0 0 2px #090909;
 }
 
+.squad-portrait-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.72));
+}
+
 .squad-card.is-hurt .squad-portrait::after {
   background: #d4955c;
 }

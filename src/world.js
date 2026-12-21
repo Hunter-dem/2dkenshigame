@@ -235,7 +235,7 @@ export function initializeContainers() {
 
   // Стартовые завалы дают материал для первых полевых рецептов.
   addContainerSafe({ id: 'c_start_a', nameKey: 'containers.scrap', x: 1036 * LEGACY, y: 1248 * LEGACY, r: 29, loot: inventory(1, 0, 6, ['pipe'], [], 3, 1) });
-  addContainerSafe({ id: 'c_start_b', nameKey: 'containers.crate', x: 968 * LEGACY, y: 1392 * LEGACY, r: 27, loot: inventory(0, 1, 7, [], ['rags'], 4, 1) });
+  addContainerSafe({ id: 'c_start_b', nameKey: 'containers.crate', x: 968 * LEGACY, y: 1392 * LEGACY, r: 27, loot: inventory(0, 1, 7, [], ['rags'], 4, 1, ['hide']) });
   addContainerSafe({ id: 'c_start_c', nameKey: 'containers.wreckage', x: 1284 * LEGACY, y: 1154 * LEGACY, r: 32, loot: inventory(0, 0, 6, ['crowbar'], [], 2, 2) });
   addContainerSafe({ id: 'c_start_d', nameKey: 'containers.bones', x: 1328 * LEGACY, y: 1580 * LEGACY, r: 27, loot: inventory(1, 1, 4, [], [], 3, 1) });
 

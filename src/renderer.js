@@ -1,40 +1,82 @@
 // Отрисовка мира, процедурных персонажей, эффектов, мини-карты и живого превью меню.
 import { S } from './state.js';
-import { WORLD, PARTS, PART_INFO, ZOOM_MIN, ZOOM_MAX } from './config.js';
+import {
+  WORLD, PARTS, PART_INFO, ZOOM_MIN, ZOOM_MAX, OUTFITS, OUTFIT_IDS,
+  HAIRSTYLES, HAIR_COLORS, SKIN_TONES, EYE_COLORS
+} from './config.js';
 import {
   clamp, lerp, rnd, mulberry32, roundedRectPath
 } from './utils.js';
 import { t } from './i18n.js';
 import { isArmUsable, getAverageBodyCondition, getTotalBleed } from './body.js';
+import { normalizeAppearance } from './appearance.js';
 
 const { camera, view, pointer, units, obstacles, containers, limbs, camps, zones, particles, floaters, selection } = S;
+
+// Наклонный тактический ракурс: небольшой доворот и сжатие глубины дают объём вместо вида строго сверху.
+const CAMERA_YAW = -0.14;
+const CAMERA_PITCH = 0.82;
 
 let canvas = null;
 let ctx = null;
 let minimap = null;
 let mapCtx = null;
 let grainPattern = null;
-const unitSprites = new Map();
 const worldSprites = new Map();
-const UNIT_SPRITE_KEYS = Object.freeze([
-  'player-kai-none', 'player-kai-rags', 'player-kai-hide', 'player-kai-scrap',
-  'player-nira-none', 'player-nira-rags', 'player-nira-hide', 'player-nira-scrap',
-  'bandit-leader-hide', 'bandit-leader-scrap', 'bandit-brute-hide', 'bandit-brute-scrap',
-  'bandit-raider-rags', 'bandit-raider-hide', 'bandit-scout-rags'
+const AP_FRAME_W = 256;
+const AP_FRAME_H = 320;
+const AP_DIRECTIONS = 5;
+const AP_GROUND_Y = 0.9172;
+const baseSprites = new Map();
+const hairSprites = new Map();
+const outfitSprites = new Map();
+const unitSpriteBuffers = new Map();
+
+// Нормализованные точки суставов из ортографической камеры Blender.
+const FRAME_JOINTS = Object.freeze([
+  { larm: [[0.6176,0.3752],[0.6721,0.4756],[0.6706,0.5714],[0.6706,0.5917]], rarm: [[0.3824,0.3752],[0.3279,0.4756],[0.3294,0.5714],[0.3294,0.5917]], lleg: [[0.5546,0.577],[0.5768,0.7175],[0.5847,0.8423],[0.5847,0.9075]], rleg: [[0.4454,0.577],[0.4232,0.7175],[0.4153,0.8423],[0.4153,0.9075]], head: [0.5,0.2564], torso: [0.5,0.4324] },
+  { larm: [[0.5831,0.3557],[0.6311,0.4461],[0.661,0.5391],[0.6712,0.5585]], rarm: [[0.4169,0.3948],[0.3876,0.5032],[0.4199,0.5957],[0.43,0.6151]], lleg: [[0.5386,0.5679],[0.5566,0.7045],[0.5599,0.8282],[0.6161,0.888]], rleg: [[0.4614,0.586],[0.4479,0.73],[0.4401,0.8563],[0.4963,0.9161]], head: [0.5045,0.256], torso: [0.5037,0.432] },
+  { larm: [[0.5,0.3476],[0.5132,0.432],[0.5572,0.5179],[0.5715,0.5349]], rarm: [[0.5,0.4029],[0.5132,0.5129],[0.5572,0.598],[0.5715,0.615]], lleg: [[0.5,0.5641],[0.5032,0.6987],[0.5,0.8224],[0.5794,0.8689]], rleg: [[0.5,0.5898],[0.5032,0.7347],[0.5,0.8622],[0.5794,0.9088]], head: [0.5064,0.2549], torso: [0.5053,0.4311] },
+  { larm: [[0.4169,0.3557],[0.3876,0.4417],[0.4199,0.5201],[0.43,0.5347]], rarm: [[0.5831,0.3948],[0.6311,0.4988],[0.661,0.5767],[0.6712,0.5914]], lleg: [[0.4614,0.5679],[0.4479,0.7034],[0.4401,0.8282],[0.4963,0.8616]], rleg: [[0.5386,0.586],[0.5566,0.7289],[0.5599,0.8563],[0.6161,0.8897]], head: [0.5045,0.2539], torso: [0.5037,0.4303] },
+  { larm: [[0.3824,0.3752],[0.3279,0.4693],[0.3294,0.5445],[0.3294,0.5581]], rarm: [[0.6176,0.3752],[0.6721,0.4693],[0.6706,0.5445],[0.6706,0.5581]], lleg: [[0.4454,0.577],[0.4232,0.716],[0.4153,0.8423],[0.4153,0.8702]], rleg: [[0.5546,0.577],[0.5768,0.716],[0.5847,0.8423],[0.5847,0.8702]], head: [0.5,0.2534], torso: [0.5,0.4299] }
 ]);
 const WORLD_SPRITE_KEYS = Object.freeze([
   'rock-0', 'rock-1', 'rock-2', 'wreck-0', 'wreck-1', 'wreck-2', 'wall-0', 'wall-1',
   'mast-0', 'ribcage-0', 'camp-0', 'camp-1', 'camp-2'
 ]);
 
-function loadUnitSprites() {
-  UNIT_SPRITE_KEYS.forEach(function loadSprite(key) {
-    if (unitSprites.has(key)) return;
-    const image = new Image();
-    image.decoding = 'async';
-    image.src = 'assets/models/units/unit-' + key + '.png';
-    unitSprites.set(key, image);
+function loadAppearanceImage(map, key, src) {
+  if (map.has(key)) return;
+  const image = new Image();
+  image.decoding = 'async';
+  image.onload = function appearanceReady() {
+    S.ui.inventoryVersion = ''; S.ui.dialogueVersion = ''; S.ui.squadVersion = '';
+  };
+  image.src = src;
+  map.set(key, image);
+}
+
+function loadAppearanceSprites() {
+  Object.keys(SKIN_TONES).forEach(function skin(skinId) {
+    Object.keys(EYE_COLORS).forEach(function eyes(eyeId) {
+      loadAppearanceImage(baseSprites, skinId + '|' + eyeId, 'assets/models/appearance/base_' + skinId + '_' + eyeId + '.png');
+    });
   });
+  Object.keys(HAIRSTYLES).forEach(function hair(styleId) {
+    Object.keys(HAIR_COLORS).forEach(function color(colorId) {
+      loadAppearanceImage(hairSprites, styleId + '|' + colorId, 'assets/models/appearance/hair_' + styleId + '_' + colorId + '.png');
+    });
+  });
+  OUTFIT_IDS.forEach(function outfit(outfitId) {
+    loadAppearanceImage(outfitSprites, outfitId, 'assets/models/appearance/outfit_' + outfitId + '.png');
+  });
+}
+
+function imageReady(image) {
+  return !!(image && image.complete && image.naturalWidth > 0);
+}
+
+function loadWorldSprites() {
   WORLD_SPRITE_KEYS.forEach(function loadWorldSprite(key) {
     if (worldSprites.has(key)) return;
     const image = new Image();
@@ -49,20 +91,6 @@ function getWorldSprite(key) {
   return image && image.complete && image.naturalWidth > 0 ? image : null;
 }
 
-function getUnitSpriteKey(unit) {
-  const armor = ['none', 'rags', 'hide', 'scrap'].includes(unit.armor) ? unit.armor : 'rags';
-  if (unit.faction === 'player') return 'player-' + (unit.id === 'p_nira' ? 'nira' : 'kai') + '-' + armor;
-  const role = ['leader', 'brute', 'raider', 'scout'].includes(unit.role) ? unit.role : 'raider';
-  if (role === 'leader' || role === 'brute') return 'bandit-' + role + '-' + (armor === 'scrap' ? 'scrap' : 'hide');
-  if (role === 'raider') return 'bandit-raider-' + (armor === 'rags' ? 'rags' : 'hide');
-  return 'bandit-scout-rags';
-}
-
-function getUnitSprite(unit) {
-  const image = unitSprites.get(getUnitSpriteKey(unit));
-  return image && image.complete && image.naturalWidth > 0 ? image : null;
-}
-
 export function configureRenderer(worldCanvas, minimapCanvas) {
   canvas = worldCanvas;
   ctx = canvas.getContext('2d');
@@ -70,7 +98,8 @@ export function configureRenderer(worldCanvas, minimapCanvas) {
   mapCtx = minimap.getContext('2d');
   resizeCanvas();
   initializeGrain();
-  loadUnitSprites();
+  loadWorldSprites();
+  loadAppearanceSprites();
 }
 
 export function getWorldCanvas() {
@@ -88,8 +117,7 @@ export function resizeCanvas() {
 }
 
 export function clampCamera() {
-  const halfW = view.w / (2 * camera.zoom);
-  const halfH = view.h / (2 * camera.zoom);
+  const half = getViewHalfExtents(), halfW = half.x, halfH = half.y;
   if (halfW * 2 >= WORLD.w) camera.x = WORLD.w * 0.5;
   else camera.x = clamp(camera.x, halfW, WORLD.w - halfW);
   if (halfH * 2 >= WORLD.h) camera.y = WORLD.h * 0.5;
@@ -97,11 +125,80 @@ export function clampCamera() {
 }
 
 export function screenToWorld(screenX, screenY) {
-  return { x: camera.x + (screenX - view.w * 0.5) / camera.zoom, y: camera.y + (screenY - view.h * 0.5) / camera.zoom };
+  const dx = (screenX - view.w * 0.5) / camera.zoom, dy = (screenY - view.h * 0.5) / camera.zoom;
+  const c = Math.cos(CAMERA_YAW), s = Math.sin(CAMERA_YAW);
+  return { x: camera.x + c * dx + s * dy, y: camera.y + (-s * dx + c * dy) / CAMERA_PITCH };
 }
 
 export function worldToScreen(worldX, worldY) {
-  return { x: (worldX - camera.x) * camera.zoom + view.w * 0.5, y: (worldY - camera.y) * camera.zoom + view.h * 0.5 };
+  const dx = worldX - camera.x, dy = (worldY - camera.y) * CAMERA_PITCH;
+  const c = Math.cos(CAMERA_YAW), s = Math.sin(CAMERA_YAW);
+  return { x: (c * dx - s * dy) * camera.zoom + view.w * 0.5, y: (s * dx + c * dy) * camera.zoom + view.h * 0.5 };
+}
+
+function getViewHalfExtents() {
+  const hw = view.w / (2 * camera.zoom), hh = view.h / (2 * camera.zoom);
+  const c = Math.abs(Math.cos(CAMERA_YAW)), s = Math.abs(Math.sin(CAMERA_YAW));
+  return { x: hw * c + hh * s, y: (hw * s + hh * c) / CAMERA_PITCH };
+}
+
+// Локальная система координат, в которой подписи и полоски остаются ровными при наклонной камере.
+function applyScreenSpaceAtWorld(g, worldX, worldY) {
+  g.translate(worldX, worldY);
+  g.scale(1, 1 / CAMERA_PITCH);
+  g.rotate(-CAMERA_YAW);
+  g.scale(1 / camera.zoom, 1 / camera.zoom);
+}
+
+function getCameraHero() {
+  return S.units.find(function playerHero(unit) { return unit.faction === 'player' && unit.state !== 'dead'; }) || null;
+}
+
+export function snapFollowCamera() {
+  const hero = getCameraHero();
+  if (!hero) return;
+  camera.x = hero.x + Math.cos(hero.angle) * 10;
+  camera.y = hero.y - 30;
+  camera.follow = true;
+  clampCamera();
+}
+
+// Плавная камера ведёт героя и чуть заглядывает в сторону курсора.
+export function updateFollowCamera(dt) {
+  if (!camera.follow) return;
+  const hero = getCameraHero();
+  if (!hero) return;
+  const mouseX = S.pointer.inside ? clamp((S.pointer.x - view.w * 0.5) / (view.w * 0.5), -1, 1) : 0;
+  const mouseY = S.pointer.inside ? clamp((S.pointer.y - view.h * 0.5) / (view.h * 0.5), -1, 1) : 0;
+  const lead = hero.moving ? 13 : 4;
+  const targetX = hero.x + Math.cos(hero.angle) * lead + mouseX * 28;
+  const targetY = hero.y + Math.sin(hero.angle) * lead + mouseY * 22 - 30;
+  const blend = 1 - Math.exp(-Math.max(0, dt) * 5.4);
+  camera.x += (targetX - camera.x) * blend;
+  camera.y += (targetY - camera.y) * blend;
+  clampCamera();
+}
+
+// Рисует тот же многослойный образ в портретах меню, сумки и диалога.
+export function drawUnitPortrait(targetCanvas, unit, options) {
+  if (!targetCanvas || !unit) return false;
+  const g = targetCanvas.getContext('2d'), w = targetCanvas.width, h = targetCanvas.height;
+  if (!g) return false;
+  g.clearRect(0, 0, w, h);
+  const buffer = getUnitSpriteBuffer(unit, { frame: 0, flip: false });
+  if (!buffer) return false;
+  g.save();
+  g.imageSmoothingEnabled = true;
+  if (options && options.mode === 'bust') {
+    g.drawImage(buffer, 52, 38, 152, 171, 0, 0, w, h);
+  } else {
+    const pad = options && options.padding !== undefined ? options.padding : Math.round(w * 0.045);
+    const scale = Math.min((w - pad * 2) / AP_FRAME_W, (h - pad * 2) / AP_FRAME_H);
+    const dw = AP_FRAME_W * scale, dh = AP_FRAME_H * scale;
+    g.drawImage(buffer, (w - dw) * 0.5, (h - dh) * 0.5, dw, dh);
+  }
+  g.restore();
+  return true;
 }
 
 function getRockGeometry(obstacle) {
@@ -622,11 +719,12 @@ function drawUnitGear(g, unit) {
   }
 }
 
-function drawUnit(unit) {
+// Процедурный резерв, если PNG-слои ещё не успели загрузиться.
+function drawLegacyUnit(unit) {
   if (unit.carriedById) return;
   if (unit.state !== 'active') { drawDownedUnit(unit); return; }
   const g = ctx, colors = getUnitClothColors(unit);
-  const sprite = getUnitSprite(unit);
+  const sprite = null;
   const scale = getUnitVisualScale(unit);
   const moving = unit.moving, walk = moving ? Math.sin(unit.walkPhase) : 0;
   const bob = moving ? Math.abs(Math.sin(unit.walkPhase)) * 0.7 : Math.sin(view.realTime * 1.8 + unit.paletteSeed) * 0.2;
@@ -685,7 +783,7 @@ function drawUnit(unit) {
   g.restore();
 }
 
-function drawDownedUnit(unit) {
+function drawLegacyDownedUnit(unit) {
   const g = ctx, colors = getUnitClothColors(unit), scale = getUnitVisualScale(unit);
   const breathe = unit.state === 'coma' ? Math.sin(view.realTime * 2.1 + unit.paletteSeed) * 0.35 : 0;
   g.save(); g.translate(unit.x, unit.y);
@@ -704,6 +802,210 @@ function drawDownedUnit(unit) {
   g.strokeStyle = unit.faction === 'player' ? 'rgba(171, 143, 96, 0.62)' : 'rgba(163, 70, 54, 0.65)'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(7.5, -3.7); g.lineTo(10.8, 3.8); g.stroke();
   if (unit.weapon && WEAPON_IDS.has(unit.weapon)) { g.save(); g.translate(-3, 12); g.rotate(0.16); g.globalAlpha = 0.9; drawWeaponShape(g, unit.weapon, 0.95); g.restore(); }
   if (unit.faction === 'player') { g.fillStyle = '#b8904f'; g.beginPath(); g.arc(-4.2, -5.1, 1.8, 0, Math.PI * 2); g.fill(); }
+  g.restore();
+}
+
+function getSpriteDirection(unit) {
+  const raw = Math.round((Math.PI * 0.5 - unit.angle) / (Math.PI * 0.25));
+  const index = ((raw % 8) + 8) % 8;
+  return index <= 4 ? { frame: index, flip: false } : { frame: 8 - index, flip: true };
+}
+
+function getUnitSpriteHeight(unit) {
+  return 102 * getUnitVisualScale(unit);
+}
+
+function getWoundSignature(unit) {
+  const limbState = ['larm', 'rarm', 'lleg', 'rleg'].map(function partCode(part) {
+    const info = unit.parts[part];
+    return info.severed ? '2' : info.fractured ? '1' : '0';
+  }).join('');
+  const head = unit.parts.head, torso = unit.parts.torso;
+  const headTier = head.hp / head.max < 0.38 ? 2 : head.hp / head.max < 0.72 ? 1 : 0;
+  const torsoTier = torso.hp / torso.max < 0.38 ? 2 : torso.hp / torso.max < 0.72 ? 1 : 0;
+  return limbState + headTier + torsoTier;
+}
+
+function drawAtlasLayer(g, image, frame) {
+  g.drawImage(image, frame * AP_FRAME_W, 0, AP_FRAME_W, AP_FRAME_H, 0, 0, AP_FRAME_W, AP_FRAME_H);
+}
+
+function frameJoint(frame, part, index) {
+  const point = FRAME_JOINTS[frame][part][index];
+  return { x: point[0] * AP_FRAME_W, y: point[1] * AP_FRAME_H };
+}
+
+function applySeveredMasks(g, unit, frame, outfitId) {
+  const armWidth = outfitId === 'brute' ? 33 : outfitId === 'leader' || outfitId === 'scrap' ? 30 : 27;
+  const legWidth = outfitId === 'brute' ? 41 : outfitId === 'leader' ? 39 : outfitId === 'traveler' ? 35 : 34;
+  g.save();
+  g.globalCompositeOperation = 'destination-out';
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  ['larm', 'rarm', 'lleg', 'rleg'].forEach(function eraseLimb(part) {
+    if (!unit.parts[part].severed) return;
+    const points = FRAME_JOINTS[frame][part];
+    g.lineWidth = part === 'larm' || part === 'rarm' ? armWidth : legWidth;
+    g.beginPath();
+    g.moveTo(points[0][0] * AP_FRAME_W, points[0][1] * AP_FRAME_H);
+    for (let i = 1; i < points.length; i += 1) g.lineTo(points[i][0] * AP_FRAME_W, points[i][1] * AP_FRAME_H);
+    g.stroke();
+  });
+  g.restore();
+}
+
+function drawWoundDetails(g, unit, frame) {
+  g.save();
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  ['larm', 'rarm', 'lleg', 'rleg'].forEach(function woundLimb(part) {
+    const info = unit.parts[part], arm = part === 'larm' || part === 'rarm';
+    if (info.severed) {
+      const stump = frameJoint(frame, part, 0);
+      const radius = arm ? 9.5 : 11;
+      g.fillStyle = '#541b19'; g.beginPath(); g.arc(stump.x, stump.y, radius, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#230a09'; g.beginPath(); g.arc(stump.x + 1, stump.y + 0.5, radius * 0.58, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = 'rgba(172, 72, 58, 0.8)'; g.lineWidth = 2;
+      g.beginPath(); g.arc(stump.x - 1, stump.y - 1, radius * 0.78, -1.2, 1.4); g.stroke();
+    } else if (info.fractured) {
+      const a = frameJoint(frame, part, 1), b = frameJoint(frame, part, 2);
+      g.strokeStyle = 'rgba(190, 171, 136, 0.84)'; g.lineWidth = arm ? 8 : 10;
+      g.beginPath(); g.moveTo(lerp(a.x, b.x, 0.28), lerp(a.y, b.y, 0.28)); g.lineTo(lerp(a.x, b.x, 0.72), lerp(a.y, b.y, 0.72)); g.stroke();
+      g.strokeStyle = 'rgba(56, 43, 32, 0.88)'; g.lineWidth = 1.6;
+      for (let i = 0; i < 3; i += 1) {
+        const t = 0.38 + i * 0.12;
+        const x = lerp(a.x, b.x, t), y = lerp(a.y, b.y, t);
+        g.beginPath(); g.moveTo(x - 5, y - 4); g.lineTo(x + 5, y + 4); g.stroke();
+      }
+    }
+  });
+  const headRatio = unit.parts.head.hp / unit.parts.head.max, torsoRatio = unit.parts.torso.hp / unit.parts.torso.max;
+  if (headRatio < 0.72) {
+    const head = frameJoint(frame, 'head', 0), alpha = clamp((0.72 - headRatio) * 1.25, 0.28, 0.72), radius = 13 + (0.72 - headRatio) * 12;
+    g.fillStyle = 'rgba(117, 31, 27, ' + alpha.toFixed(2) + ')'; g.beginPath(); g.ellipse(head.x + 6, head.y + 4, radius, radius * 0.56, 0.5, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = 'rgba(156, 49, 41, 0.72)'; g.lineWidth = 2.2; g.beginPath(); g.moveTo(head.x + 1, head.y - 2); g.lineTo(head.x + 13, head.y + 10); g.stroke();
+  }
+  if (torsoRatio < 0.72) {
+    const torso = frameJoint(frame, 'torso', 0), alpha = clamp((0.72 - torsoRatio) * 1.1, 0.24, 0.64), radius = 22 + (0.72 - torsoRatio) * 15;
+    g.fillStyle = 'rgba(105, 28, 25, ' + alpha.toFixed(2) + ')'; g.beginPath(); g.ellipse(torso.x + 4, torso.y + 3, radius, radius * 0.58, -0.35, 0, Math.PI * 2); g.fill();
+  }
+  g.restore();
+}
+
+function getUnitSpriteBuffer(unit, direction) {
+  const appearance = normalizeAppearance(unit.appearance);
+  const outfitId = OUTFITS[unit.outfit] ? unit.outfit : 'wraith';
+  const base = baseSprites.get(appearance.skin + '|' + appearance.eyes);
+  const outfit = outfitSprites.get(outfitId);
+  const hair = hairSprites.get(appearance.hair + '|' + appearance.hairColor);
+  if (!imageReady(base) || !imageReady(outfit) || !imageReady(hair)) return null;
+  const wounds = getWoundSignature(unit);
+  const key = [unit.id, direction.frame, direction.flip ? 1 : 0, appearance.skin, appearance.eyes, appearance.hair, appearance.hairColor, outfitId, wounds].join('|');
+  const cached = unitSpriteBuffers.get(key);
+  if (cached) return cached;
+  if (unitSpriteBuffers.size > 180) unitSpriteBuffers.clear();
+  const buffer = document.createElement('canvas');
+  buffer.width = AP_FRAME_W; buffer.height = AP_FRAME_H;
+  const g = buffer.getContext('2d');
+  drawAtlasLayer(g, base, direction.frame);
+  drawAtlasLayer(g, outfit, direction.frame);
+  drawAtlasLayer(g, hair, direction.frame);
+  applySeveredMasks(g, unit, direction.frame, outfitId);
+  drawWoundDetails(g, unit, direction.frame);
+  unitSpriteBuffers.set(key, buffer);
+  return buffer;
+}
+
+function drawSoftGroundShadow(g, x, y, radiiX, radiiY, alpha) {
+  g.save();
+  g.translate(x, y); g.scale(1, radiiY / radiiX);
+  const shade = g.createRadialGradient(0, 0, radiiX * 0.12, 0, 0, radiiX);
+  shade.addColorStop(0, 'rgba(0, 0, 0, ' + alpha + ')');
+  shade.addColorStop(0.62, 'rgba(0, 0, 0, ' + (alpha * 0.58) + ')');
+  shade.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  g.fillStyle = shade; g.beginPath(); g.arc(0, 0, radiiX, 0, Math.PI * 2); g.fill();
+  g.restore();
+}
+
+function drawUnitWeaponNew(g, unit, frame, width, height, attackArc) {
+  if (!unit.weapon || unit.weapon === 'fists') return;
+  const rightUsable = isArmUsable(unit, 'rarm'), leftUsable = isArmUsable(unit, 'larm');
+  if (!rightUsable && !leftUsable) return;
+  const hand = frameJoint(frame, rightUsable ? 'rarm' : 'larm', 3);
+  const handX = (hand.x / AP_FRAME_W - 0.5) * width;
+  const handY = (hand.y / AP_FRAME_H - AP_GROUND_Y) * height;
+  const baseAngles = [2.72, 2.5, 0.65, 0.15, 0.45];
+  let angle = baseAngles[frame] === undefined ? 0.3 : baseAngles[frame];
+  if (unit.attackAnim > 0) angle += lerp(-0.9, 0.95, clamp(1 - unit.attackAnim, 0, 1));
+  else if (unit.moving) angle += Math.sin(unit.walkPhase) * 0.035;
+  g.save();
+  g.translate(handX, handY); g.rotate(angle); drawWeaponShape(g, unit.weapon, 0.9);
+  g.restore();
+}
+
+function drawCarriedBodyBehind(g, unit, direction) {
+  if (!unit.carriedCorpseId) return;
+  const corpse = units.find(function findCarried(candidate) { return candidate.id === unit.carriedCorpseId; });
+  if (!corpse) return;
+  const buffer = getUnitSpriteBuffer(corpse, direction);
+  if (!buffer) return;
+  const scale = getUnitVisualScale(corpse), width = getUnitSpriteHeight(corpse) * 0.8, height = getUnitSpriteHeight(corpse);
+  g.save();
+  g.translate(unit.x - Math.cos(unit.angle) * 8, unit.y - 17);
+  g.rotate(unit.angle + Math.PI * 0.5);
+  g.globalAlpha = 0.86;
+  g.drawImage(buffer, -width * 0.5, -height * AP_GROUND_Y, width, height);
+  g.restore();
+}
+
+function drawUnit(unit) {
+  if (unit.carriedById) return;
+  if (unit.state !== 'active') { drawDownedUnit(unit); return; }
+  const direction = getSpriteDirection(unit);
+  const buffer = getUnitSpriteBuffer(unit, direction);
+  if (!buffer) { drawLegacyUnit(unit); return; }
+  const g = ctx, scale = getUnitVisualScale(unit), height = getUnitSpriteHeight(unit), width = height * 0.8;
+  if (unit.faction === 'player') {
+    g.save(); g.translate(unit.x, unit.y - height * 0.42); g.scale(1, 1.28);
+    const halo = g.createRadialGradient(0, 0, 2, 0, 0, 34 * scale);
+    halo.addColorStop(0, 'rgba(156, 199, 214, 0.15)'); halo.addColorStop(0.52, 'rgba(112, 153, 168, 0.065)'); halo.addColorStop(1, 'rgba(90, 128, 142, 0)');
+    g.fillStyle = halo; g.beginPath(); g.arc(0, 0, 34 * scale, 0, Math.PI * 2); g.fill(); g.restore();
+  }
+  drawSoftGroundShadow(g, unit.x + 2.5, unit.y + 1.5, 25 * scale, 8.2 * scale, 0.62);
+  drawCarriedBodyBehind(g, unit, direction);
+  const moving = unit.moving, walk = moving ? Math.sin(unit.walkPhase) : 0;
+  const bob = moving ? -Math.abs(Math.sin(unit.walkPhase)) * 1.45 : Math.sin(view.realTime * 1.75 + unit.paletteSeed) * 0.32;
+  const sway = moving ? walk * 0.022 : Math.sin(view.realTime * 1.15 + unit.paletteSeed) * 0.008;
+  const attackArc = unit.attackAnim > 0 ? Math.sin((1 - unit.attackAnim) * Math.PI) : 0;
+  const lunge = attackArc * 4.4;
+  g.save();
+  g.translate(unit.x + Math.cos(unit.angle) * lunge, unit.y + Math.sin(unit.angle) * lunge);
+  g.rotate(sway);
+  if (direction.flip) g.scale(-1, 1);
+  g.translate(0, bob);
+  g.drawImage(buffer, -width * 0.5, -height * AP_GROUND_Y, width, height);
+  drawUnitWeaponNew(g, unit, direction.frame, width, height, attackArc);
+  if (unit.hitFlash > 0) {
+    const torso = frameJoint(direction.frame, 'torso', 0);
+    const tx = (torso.x / AP_FRAME_W - 0.5) * width, ty = (torso.y / AP_FRAME_H - AP_GROUND_Y) * height;
+    const flash = g.createRadialGradient(tx, ty, 2, tx, ty, 26 * scale);
+    flash.addColorStop(0, 'rgba(172, 60, 46, ' + (unit.hitFlash * 0.42).toFixed(2) + ')');
+    flash.addColorStop(1, 'rgba(172, 60, 46, 0)');
+    g.fillStyle = flash; g.beginPath(); g.arc(tx, ty, 26 * scale, 0, Math.PI * 2); g.fill();
+  }
+  g.restore();
+}
+
+function drawDownedUnit(unit) {
+  const direction = getSpriteDirection(unit);
+  const buffer = getUnitSpriteBuffer(unit, direction);
+  if (!buffer) { drawLegacyDownedUnit(unit); return; }
+  const g = ctx, scale = getUnitVisualScale(unit), height = getUnitSpriteHeight(unit), width = height * 0.8;
+  const centerX = unit.x + Math.cos(unit.angle) * height * 0.32, centerY = unit.y + Math.sin(unit.angle) * height * 0.32;
+  drawSoftGroundShadow(g, centerX + 1.5, centerY + 2, height * 0.4, height * 0.18, 0.56);
+  g.save();
+  g.translate(unit.x, unit.y);
+  g.rotate(unit.angle + Math.PI * 0.5);
+  g.globalAlpha = unit.state === 'dead' ? 0.88 : 0.94;
+  g.drawImage(buffer, -width * 0.5, -height * AP_GROUND_Y, width, height);
   g.restore();
 }
 
@@ -744,25 +1046,26 @@ function drawOrderIndicators() {
 }
 
 function drawUnitBar(unit, scale, labeled) {
-  const g = ctx, width = 40, x = unit.x - width * 0.5, y = unit.y - 29 * scale - (labeled ? 12 : 0);
+  const g = ctx, width = 58, x = -width * 0.5, y = 0;
   const torsoRatio = clamp(unit.parts.torso.hp / unit.parts.torso.max, 0, 1), headRatio = clamp(unit.parts.head.hp / unit.parts.head.max, 0, 1), body = torsoRatio * 0.6 + headRatio * 0.4, blood = clamp(unit.blood / 100, 0, 1);
-  g.save(); g.fillStyle = 'rgba(2, 3, 4, 0.88)'; g.fillRect(x - 2, y - 2, width + 4, 10);
-  g.fillStyle = 'rgba(0, 0, 0, 0.8)'; g.fillRect(x, y, width, 3); g.fillRect(x, y + 4, width, 2);
-  g.fillStyle = body > 0.5 ? (unit.faction === 'player' ? '#e0e4df' : '#c3aaa0') : body > 0.25 ? '#c8b792' : '#b74f45'; g.fillRect(x, y, width * body, 3);
-  g.fillStyle = blood > 0.35 ? '#9d453d' : '#bd5850'; g.fillRect(x, y + 4, width * blood, 2);
-  if (unit.carriedCorpseId) { g.fillStyle = '#b8a379'; g.fillRect(x + width + 3, y, 2.2, 5.2); g.fillRect(x + width + 6, y + 1, 1.8, 4.2); }
+  g.save();
+  applyScreenSpaceAtWorld(g, unit.x, unit.y - getUnitSpriteHeight(unit) - (labeled ? 14 : 4));
+  g.fillStyle = 'rgba(2, 3, 4, 0.9)'; g.fillRect(x - 3, y - 3, width + 6, 12);
+  g.fillStyle = 'rgba(0, 0, 0, 0.82)'; g.fillRect(x, y, width, 3.5); g.fillRect(x, y + 5, width, 2.5);
+  g.fillStyle = body > 0.5 ? (unit.faction === 'player' ? '#e0e4df' : '#c3aaa0') : body > 0.25 ? '#c8b792' : '#b74f45'; g.fillRect(x, y, width * body, 3.5);
+  g.fillStyle = blood > 0.35 ? '#9d453d' : '#bd5850'; g.fillRect(x, y + 5, width * blood, 2.5);
+  if (unit.carriedCorpseId) { g.fillStyle = '#b8a379'; g.fillRect(x + width + 4, y, 3, 6); g.fillRect(x + width + 8, y + 1, 2.5, 5); }
   if (labeled) {
-    g.font = '700 12px "Consolas", "Courier New", monospace'; g.textAlign = 'center'; g.lineJoin = 'round'; g.lineWidth = 4; g.strokeStyle = 'rgba(1, 2, 3, 0.94)';
+    g.font = '700 14px "Consolas", "Courier New", monospace'; g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round'; g.lineWidth = 4.5; g.strokeStyle = 'rgba(1, 2, 3, 0.95)';
     const squadState = unit.squadId ? S.squads[unit.squadId] : null;
-    g.fillStyle = unit.faction === 'player' ? '#f4f1e8' : squadState && squadState.parleyUntil > S.simTime ? '#c1d2cc' : '#e3aa9c'; const name = t(unit.nameKey); g.strokeText(name, unit.x, y - 6); g.fillText(name, unit.x, y - 6);
+    g.fillStyle = unit.faction === 'player' ? '#f7f3e8' : squadState && squadState.parleyUntil > S.simTime ? '#c8dbd4' : '#edb8aa'; const name = t(unit.nameKey); g.strokeText(name, 0, y - 8); g.fillText(name, 0, y - 8);
   }
   g.restore();
 }
 
-// При отдалении камеры силуэты слегка укрупняются, чтобы бой не превращался в поиск точек.
 function getUnitVisualScale(unit) {
-  const roleScale = unit.role === 'brute' ? 1.13 : unit.role === 'leader' ? 1.06 : unit.state === 'dead' || unit.state === 'coma' ? 1.06 : 1;
-  return roleScale * (1 + clamp((0.82 - S.camera.zoom) * 0.6, 0, 0.16));
+  const roleScale = unit.role === 'brute' ? 1.12 : unit.role === 'leader' ? 1.075 : unit.role === 'drifter' ? 1.04 : unit.role === 'scout' ? 0.965 : 1.02;
+  return roleScale * (1 + clamp((0.86 - S.camera.zoom) * 0.22, 0, 0.08));
 }
 
 function drawUnitOverlays() {
@@ -774,21 +1077,21 @@ function drawUnitOverlays() {
     const isFocus = S.focusTarget && S.focusTarget.kind === 'unit' && S.focusTarget.id === unit.id;
     const isAttackTarget = !!targetAttackIds[unit.id], scale = getUnitVisualScale(unit);
     if (unit.state === 'active') {
-      const radius = 16.2 * scale;
       if (isAttackTarget || (isFocus && unit.faction === 'bandits')) {
-        g.save(); g.translate(unit.x, unit.y); g.strokeStyle = isAttackTarget ? 'rgba(172, 73, 59, 0.86)' : 'rgba(164, 98, 76, 0.54)'; g.lineWidth = isAttackTarget ? 1.6 : 1.15; g.setLineDash([4, 3]); g.beginPath(); g.arc(0, 0, radius + 3, 0, Math.PI * 2); g.stroke(); g.restore();
+        g.save(); g.strokeStyle = isAttackTarget ? 'rgba(184, 77, 62, 0.92)' : 'rgba(164, 98, 76, 0.62)'; g.lineWidth = isAttackTarget ? 1.6 : 1.15; g.setLineDash([4, 3]); g.beginPath(); g.ellipse(unit.x, unit.y + 1, 27 * scale, 9.5 * scale, 0, 0, Math.PI * 2); g.stroke(); g.restore();
       }
       const damaged = getAverageBodyCondition(unit) < 0.98 || unit.blood < 99 || getTotalBleed(unit) > 0.02;
       // Полоски видны у всех бойцов, а имена раскрываются при выборе, наведении или дальнем плане.
       drawUnitBar(unit, scale, isSelected || isHovered || isFocus || isAttackTarget || damaged || S.camera.zoom < 0.74);
       if (unit.faction === 'bandits' && S.squads[unit.squadId] && S.squads[unit.squadId].brokenUntil > S.simTime) {
-        g.save(); g.font = '700 10px "Courier New", monospace'; g.textAlign = 'center'; g.lineWidth = 3.4; g.strokeStyle = 'rgba(9, 7, 6, 0.9)'; g.fillStyle = '#e0b56f'; const routeLabel = t('status.routing'); g.strokeText(routeLabel, unit.x, unit.y - 35); g.fillText(routeLabel, unit.x, unit.y - 35); g.restore();
+        const routeY = unit.y - getUnitSpriteHeight(unit) - 24;
+        g.save(); applyScreenSpaceAtWorld(g, unit.x, routeY); g.font = '700 12px "Courier New", monospace'; g.textAlign = 'center'; g.lineWidth = 4; g.strokeStyle = 'rgba(9, 7, 6, 0.92)'; g.fillStyle = '#e0b56f'; const routeLabel = t('status.routing'); g.strokeText(routeLabel, 0, 0); g.fillText(routeLabel, 0, 0); g.restore();
       }
     } else {
       if (unit.carriedById) return;
       if (unit.faction === 'player' || isHovered || isFocus || (S.activeLoot && S.activeLoot.kind === 'unit' && S.activeLoot.id === unit.id)) {
         const label = unit.state === 'dead' ? t('status.dead').toUpperCase() : t('status.coma').toUpperCase() + ' ' + Math.max(0, Math.ceil(unit.comaTimer)) + 's';
-        g.save(); g.font = '700 10px "Courier New", monospace'; g.textAlign = 'center'; g.lineWidth = 3.4; g.strokeStyle = 'rgba(10, 8, 6, 0.88)'; g.fillStyle = unit.state === 'dead' ? 'rgba(190, 113, 96, 0.92)' : 'rgba(218, 165, 97, 0.94)'; g.strokeText(label, unit.x, unit.y - 24); g.fillText(label, unit.x, unit.y - 24); g.restore();
+        g.save(); applyScreenSpaceAtWorld(g, unit.x, unit.y - 30); g.font = '700 13px "Courier New", monospace'; g.textAlign = 'center'; g.lineWidth = 4; g.strokeStyle = 'rgba(10, 8, 6, 0.9)'; g.fillStyle = unit.state === 'dead' ? 'rgba(204, 127, 110, 0.96)' : 'rgba(228, 177, 109, 0.98)'; g.strokeText(label, 0, 0); g.fillText(label, 0, 0); g.restore();
       }
     }
   });
@@ -814,8 +1117,8 @@ function drawFloaters() {
   g.save(); g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
   floaters.forEach(function floater(f) {
     const alpha = clamp(f.life / 0.32, 0, 1);
-    g.globalAlpha = alpha; g.font = '700 ' + f.size + 'px "Courier New", monospace'; g.lineWidth = 3.2; g.strokeStyle = 'rgba(10, 8, 6, 0.9)'; g.fillStyle = f.color;
-    const text = floaterText(f); g.strokeText(text, f.x, f.y); g.fillText(text, f.x, f.y);
+    g.save(); g.globalAlpha = alpha; applyScreenSpaceAtWorld(g, f.x, f.y); g.font = '700 ' + Math.max(13, f.size + 4) + 'px "Courier New", monospace'; g.lineWidth = 4; g.strokeStyle = 'rgba(10, 8, 6, 0.92)'; g.fillStyle = f.color;
+    const text = floaterText(f); g.strokeText(text, 0, 0); g.fillText(text, 0, 0); g.restore();
   });
   g.restore();
 }
@@ -880,10 +1183,12 @@ export function renderWorld() {
   g.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
   g.clearRect(0, 0, view.w, view.h);
   g.fillStyle = '#090a0a'; g.fillRect(0, 0, view.w, view.h);
-  g.save(); g.translate(view.w * 0.5, view.h * 0.5); g.scale(camera.zoom, camera.zoom); g.translate(-camera.x, -camera.y);
-  const halfW = view.w / (2 * camera.zoom), halfH = view.h / (2 * camera.zoom);
-  const left = Math.max(0, camera.x - halfW - 8), top = Math.max(0, camera.y - halfH - 8), right = Math.min(WORLD.w, camera.x + halfW + 8), bottom = Math.min(WORLD.h, camera.y + halfH + 8);
-  S.viewLeft = camera.x - halfW; S.viewRight = camera.x + halfW; S.viewTop = camera.y - halfH; S.viewBottom = camera.y + halfH;
+  g.save(); g.translate(view.w * 0.5, view.h * 0.5); g.scale(camera.zoom, camera.zoom); g.rotate(CAMERA_YAW); g.scale(1, CAMERA_PITCH); g.translate(-camera.x, -camera.y);
+  const corners = [screenToWorld(0, 0), screenToWorld(view.w, 0), screenToWorld(0, view.h), screenToWorld(view.w, view.h)];
+  const rawLeft = Math.min.apply(null, corners.map(function p(point) { return point.x; })), rawRight = Math.max.apply(null, corners.map(function p(point) { return point.x; }));
+  const rawTop = Math.min.apply(null, corners.map(function p(point) { return point.y; })), rawBottom = Math.max.apply(null, corners.map(function p(point) { return point.y; }));
+  const left = Math.max(0, rawLeft - 10), top = Math.max(0, rawTop - 10), right = Math.min(WORLD.w, rawRight + 10), bottom = Math.min(WORLD.h, rawBottom + 10);
+  S.viewLeft = rawLeft; S.viewRight = rawRight; S.viewTop = rawTop; S.viewBottom = rawBottom;
   if (S.terrain.canvas && right > left && bottom > top) {
     const scale = S.terrain.scale;
     g.imageSmoothingEnabled = true;
@@ -898,7 +1203,7 @@ export function renderWorld() {
   containers.forEach(function addContainerDrawable(container) { if (inView(container, 25, container.r)) { drawables.push({ y: container.y, kind: 'container', item: container }); visibleContainers += 1; } });
   limbs.forEach(function addLimbDrawable(limb) { if (inView(limb, 30, 24)) { drawables.push({ y: limb.y + 1, kind: 'limb', item: limb }); visibleLimbs += 1; } });
   camps.forEach(function addCampDrawable(camp) { if (inView(camp, 30, 125)) { drawables.push({ y: camp.y - 8, kind: 'camp', item: camp }); visibleCamps += 1; } });
-  units.forEach(function addUnitDrawable(unit) { if (!unit.carriedById && inView(unit, 15, 24)) { drawables.push({ y: unit.y, kind: 'unit', item: unit }); visibleUnits += 1; } });
+  units.forEach(function addUnitDrawable(unit) { if (!unit.carriedById && inView(unit, 26, 94)) { drawables.push({ y: unit.y, kind: 'unit', item: unit }); visibleUnits += 1; } });
   Object.assign(S.renderStats, { visibleObstacles: visibleObstacles, visibleContainers: visibleContainers, visibleUnits: visibleUnits, visibleCamps: visibleCamps, visibleLimbs: visibleLimbs, drawnTerrainWidth: Math.round(right - left), drawnTerrainHeight: Math.round(bottom - top) });
   drawables.sort(function sortDepth(a, b) { return a.y - b.y; });
   drawables.forEach(function drawEntry(entry) {
@@ -908,15 +1213,9 @@ export function renderWorld() {
     else if (entry.kind === 'unit') drawUnit(entry.item);
     else drawCamp(entry.item);
   });
-  // Холодный пепельный грейд убирает рыжину и оставляет кровь единственным тёплым акцентом.
+  // Лёгкое затемнение остаётся только у краёв кадра: одежда и лица сохраняют цвет.
   g.save();
-  g.globalCompositeOperation = 'saturation';
-  g.globalAlpha = 0.72;
-  g.fillStyle = '#7f8584';
-  g.fillRect(left - 40, top - 40, right - left + 80, bottom - top + 80);
-  g.globalCompositeOperation = 'source-over';
-  g.globalAlpha = 1;
-  g.fillStyle = 'rgba(2, 4, 5, 0.16)';
+  g.fillStyle = 'rgba(2, 4, 5, 0.055)';
   g.fillRect(left - 40, top - 40, right - left + 80, bottom - top + 80);
   g.restore();
   drawParticles(); drawFloaters(); drawUnitOverlays();
@@ -940,6 +1239,8 @@ export function drawMinimap() {
     g.fillStyle = unit.state === 'active' ? '#e5e2d8' : unit.state === 'coma' ? '#b9bbb4' : '#743a32'; g.beginPath(); g.arc(x, y, 2.5, 0, Math.PI * 2); g.fill();
     if (selection.indexOf(unit.id) !== -1) { g.strokeStyle = '#f5f2e9'; g.lineWidth = 0.9; g.beginPath(); g.arc(x, y, 4.4, 0, Math.PI * 2); g.stroke(); }
   });
-  const viewLeft = camera.x - view.w / (2 * camera.zoom), viewTop = camera.y - view.h / (2 * camera.zoom), viewW = view.w / camera.zoom, viewH = view.h / camera.zoom;
-  g.fillStyle = 'rgba(207, 214, 211, 0.05)'; g.strokeStyle = 'rgba(218, 222, 218, 0.76)'; g.lineWidth = 0.9; g.fillRect(viewLeft * sx, viewTop * sy, viewW * sx, viewH * sy); g.strokeRect(viewLeft * sx, viewTop * sy, viewW * sx, viewH * sy);
+  const mapCorners = [screenToWorld(0, 0), screenToWorld(view.w, 0), screenToWorld(view.w, view.h), screenToWorld(0, view.h)];
+  const viewLeft = Math.min.apply(null, mapCorners.map(function p(point) { return point.x; })), viewRight = Math.max.apply(null, mapCorners.map(function p(point) { return point.x; }));
+  const viewTop = Math.min.apply(null, mapCorners.map(function p(point) { return point.y; })), viewBottom = Math.max.apply(null, mapCorners.map(function p(point) { return point.y; }));
+  g.fillStyle = 'rgba(207, 214, 211, 0.05)'; g.strokeStyle = 'rgba(218, 222, 218, 0.76)'; g.lineWidth = 0.9; g.fillRect(viewLeft * sx, viewTop * sy, (viewRight - viewLeft) * sx, (viewBottom - viewTop) * sy); g.strokeRect(viewLeft * sx, viewTop * sy, (viewRight - viewLeft) * sx, (viewBottom - viewTop) * sy);
 }
